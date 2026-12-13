@@ -38,8 +38,9 @@ PLAN = [
     ("telemetry_reading", "D3_machine_telemetry_*_EXT_ELSW_*.csv"),
 ]
 DERIVED = {  # tables built from another table's staging data
-    "machine": "SELECT DISTINCT machine_code FROM stg",
-    "shift": "SELECT DISTINCT shift_id, shift_code, shift_start_ts_utc, shift_length_min FROM stg",
+    "machine": "(machine_code, source_file) SELECT DISTINCT machine_code, %(src)s FROM stg",
+    "shift": "(shift_id, shift_code, shift_start_ts_utc, shift_length_min, source_file) "
+             "SELECT DISTINCT shift_id, shift_code, shift_start_ts_utc, shift_length_min, %(src)s FROM stg",
 }
 
 
@@ -49,7 +50,8 @@ def header(path):
 
 
 def copy_into_staging(cur, path, stg_cols, like_table):
-    cur.execute(f"CREATE TEMP TABLE stg (LIKE {like_table}) ON COMMIT DROP")
+    cur.execute(f"CREATE TEMP TABLE stg (LIKE {like_table} INCLUDING DEFAULTS) ON COMMIT DROP")
+    cur.execute(f"ALTER TABLE stg ALTER COLUMN source_file SET DEFAULT '{path.name}'")
     if like_table == "telemetry_reading":
         res = "5s" if "_5s_" in path.name else "1min"
         cur.execute(f"ALTER TABLE stg ALTER COLUMN resolution SET DEFAULT '{res}'")
@@ -64,16 +66,17 @@ def load(conn, table, path):
     t0 = time.time()
     with conn.transaction(), conn.cursor() as cur:
         if table in DERIVED:
-            cur.execute("CREATE TEMP TABLE stg_raw (LIKE shift_kpi) ON COMMIT DROP")
+            cur.execute("CREATE TEMP TABLE stg_raw (LIKE shift_kpi INCLUDING DEFAULTS) ON COMMIT DROP")
             cur.execute("ALTER TABLE stg_raw ADD COLUMN shift_code TEXT, ADD COLUMN shift_start_ts_utc TIMESTAMPTZ, "
                         "ADD COLUMN shift_length_min INTEGER")
             with open(path, "rb") as f, cur.copy(f"COPY stg_raw ({', '.join(cols)}) FROM STDIN (FORMAT csv, HEADER true)") as cp:
                 while chunk := f.read(1 << 20):
                     cp.write(chunk)
             cur.execute("ALTER TABLE stg_raw RENAME TO stg")
-            cur.execute(f"INSERT INTO {table} {DERIVED[table]} ON CONFLICT DO NOTHING")
+            cur.execute(f"INSERT INTO {table} {DERIVED[table]} ON CONFLICT DO NOTHING", {"src": path.name})
         elif table == "shift_kpi":
-            cur.execute("CREATE TEMP TABLE stg (LIKE shift_kpi) ON COMMIT DROP")
+            cur.execute("CREATE TEMP TABLE stg (LIKE shift_kpi INCLUDING DEFAULTS) ON COMMIT DROP")
+            cur.execute(f"ALTER TABLE stg ALTER COLUMN source_file SET DEFAULT '{path.name}'")
             cur.execute("ALTER TABLE stg ADD COLUMN shift_code TEXT, ADD COLUMN shift_start_ts_utc TIMESTAMPTZ, "
                         "ADD COLUMN shift_length_min INTEGER")
             with open(path, "rb") as f, cur.copy(f"COPY stg ({', '.join(cols)}) FROM STDIN (FORMAT csv, HEADER true)") as cp:

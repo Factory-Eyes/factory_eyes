@@ -1,4 +1,28 @@
-# Factory Eyes: B2 database kit (schema v3, no D8)
+# Factory Eyes: B2 data layer (schema v3 + provenance, no D8)
+
+Lives in the repo at `services/database/`. Three parts:
+- `migrations/` builds the tables (0001 = ERD v3, 0002 = provenance columns `source_file`, `loaded_at`).
+- `loaders/load_elsewedy.py` loads the ElSewedy CSVs (safe to re-run).
+- `factory_data/` is the data-access library for B1 and F (plan W2): Python classes for the 11
+  tables (`models.py`), read functions (`repositories.py`) and insert-only writers (`writers.py`).
+
+## Using factory_data (for B1 and F)
+```python
+from datetime import datetime, UTC
+from factory_data import session_scope, repositories as repo
+
+with session_scope() as s:
+    repo.list_machines(s)
+    repo.shift_kpis(s, machine_code="EXT_ELSW_01")
+    repo.telemetry(s, "EXT_ELSW_01", datetime(2026, 4, 1, tzinfo=UTC), datetime(2026, 4, 2, tzinfo=UTC))
+```
+`telemetry()` hides the prediction targets (fault_type, health_index, rul_min, degradation_phase)
+unless `include_labels=True`. Lists like `Machine.telemetry_reading` raise instead of loading
+millions of rows: use the repository functions.
+
+Kafka-to-database writers: `factory_data/writers.py` holds the database half (insert, skip duplicates,
+record the source). The Kafka consumer loop gets added once Sama's topics and event contracts v1 exist.
+
 
 Builds the 11 tables of ERD v3 on Sama's database and loads the ElSewedy CSVs.
 Tested on PostgreSQL 16: migration up/down/up passes, full load = 1,624,452 telemetry rows
