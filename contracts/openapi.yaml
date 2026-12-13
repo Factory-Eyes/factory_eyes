@@ -1,0 +1,1288 @@
+openapi: 3.1.0
+info:
+  title: Factory Eyes API
+  version: 0.2.0
+  description: >
+    Version 0.2.0 matches Maryam's wireframes of 2026-12-13 (Operator, Engineer, Management).
+    Each path's summary names the wireframe element it fills.
+    Field names copy the ElSewedy CSV columns (D3 to D8) wherever a column exists.
+    x-guess true marks a path, parameter or field whose name is invented, because no LLD
+    (sections 8.2 and 11.2) is in the project yet. x-roles lists who may call each route, also a guess.
+    x-source names the CSV a field or path is built from; x-source none means no dataset holds it yet.
+    All times are UTC; the frontend shows Africa/Cairo.
+  license:
+    name: Internal (graduation project)
+    identifier: LicenseRef-Internal
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Local FastAPI service (Week 3 onward)
+security:
+  - bearerAuth: []
+tags:
+  - name: auth
+    description: Login and current user
+  - name: plant
+    description: Machines, line layout and live machine status
+  - name: kpis
+    description: ISO 22400 KPIs, downtime, energy and cost
+  - name: quality
+    description: Defects and defect images
+  - name: health
+    description: Health index, RUL, faults, root causes and work orders
+  - name: decisions
+    description: Alerts, recommendations, what-if and traceability
+  - name: assistant
+    description: Retrieval-grounded assistant
+  - name: admin
+    description: Audit log and evaluation results
+
+paths:
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Log in and get a token
+      operationId: login
+      security: []
+      x-roles: [public]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+            example: { username: operator1, password: pass123 }
+      responses:
+        '200':
+          description: Logged in
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: Who is logged in
+      operationId: getMe
+      x-roles: [operator, engineer, management, admin]
+      responses:
+        '200':
+          description: The current user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /machines:
+    get:
+      tags: [plant]
+      summary: List the extruders (top bar machine picker)
+      operationId: listMachines
+      x-roles: [operator, engineer, management, admin]
+      responses:
+        '200':
+          description: All machines
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Machine' }
+              example:
+                - { machine_code: EXT_ELSW_01, name: Extruder line 1 }
+                - { machine_code: EXT_ELSW_02, name: Extruder line 2 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /products:
+    get:
+      tags: [plant]
+      summary: Product codes for the management Product filter
+      operationId: listProducts
+      x-guess: true
+      x-source: D4_production_orders.csv (distinct product_code)
+      x-roles: [engineer, management, admin]
+      responses:
+        '200':
+          description: All products
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Product' }
+              example:
+                - { product_code: PRD-A01 }
+                - { product_code: PRD-A09 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /machines/{machine_code}/status:
+    get:
+      tags: [plant]
+      summary: >
+        Latest telemetry row of one machine. Fills the operator Machine status card (state, order, product, line speed),
+        the Live sensors tiles (melt temp, melt pressure, outer diameter, eccentricity) and the Shift label in the top bar.
+      x-source: D3_machine_telemetry_5s / 1min (last row)
+      operationId: getMachineStatus
+      x-roles: [operator, engineer, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodePath'
+      responses:
+        '200':
+          description: Latest telemetry row
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MachineStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /machines/{machine_code}/telemetry:
+    get:
+      tags: [plant]
+      summary: >
+        Sensor time series. Engineer "Sensor evidence, daily average while producing" chart
+        (interval=1d, state=PRODUCTION, signals=vibration_rms_mm_s,motor_current_a,gearbox_oil_temp_c).
+        The "(was 2.07)" label is the first point of the range, worked out by the frontend.
+      operationId: getTelemetry
+      x-source: D3_machine_telemetry_5s / 1min
+      x-roles: [engineer, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodePath'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: signals
+          in: query
+          required: true
+          description: Comma-separated D3 column names
+          schema: { type: string, example: 'vibration_rms_mm_s,motor_current_a,gearbox_oil_temp_c' }
+        - name: interval
+          in: query
+          description: Bucket size; each point is the average over the bucket. 1d is new in 0.2.0.
+          schema: { type: string, enum: [5s, 1min, 15min, 1h, 1d], default: 1min }
+        - name: state
+          in: query
+          x-guess: true
+          description: Only average rows in this machine state (D3 state column). Leave out for all rows.
+          schema: { $ref: '#/components/schemas/MachineState' }
+      responses:
+        '200':
+          description: One point per interval
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TelemetryPoint' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /line-layout:
+    get:
+      tags: [plant]
+      summary: >
+        Stations of the line in order (operator Line strip). Station list is a guess until ElSewedy sends the layout
+        (Dataset 9). The "defect here" marker has no data source: D5 does not say at which station a defect was found.
+      operationId: getLineLayout
+      x-guess: true
+      x-source: none (hard-coded until the line layout arrives)
+      x-roles: [operator, engineer, management, admin]
+      responses:
+        '200':
+          description: Ordered stations
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Station' }
+              example:
+                - { order: 1, station_id: payoff, name: Pay-off }
+                - { order: 2, station_id: extruder, name: Extruder }
+                - { order: 3, station_id: cooling, name: Cooling trough }
+                - { order: 4, station_id: gauge, name: Diameter gauge }
+                - { order: 5, station_id: spark, name: Spark tester }
+                - { order: 6, station_id: takeup, name: Take-up }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /kpis:
+    get:
+      tags: [kpis]
+      summary: >
+        Availability, performance, quality and OEE.
+        Operator "OEE this shift" tile: shift_id=current shift, machine_code=selected machine.
+        Management OEE / Availability / Performance / Quality tiles: group_by=month, scope=plant, called once for the
+        period and once for the "compared with" month; the frontend works out the "▼ -1.0 pts vs April" deltas.
+        Management "OEE by day and machine" chart: group_by=day, scope=machine.
+      operationId: getKpis
+      x-source: D4_shift_counts.csv (minute-weighted when rolled up), D4_machine_states_counts.csv when product_code is set
+      x-roles: [operator, engineer, management, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodeQuery'
+        - name: shift_id
+          in: query
+          schema: { type: string, example: 20260704-A }
+        - $ref: '#/components/parameters/ShiftCodeQuery'
+        - $ref: '#/components/parameters/ProductCodeQuery'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: group_by
+          in: query
+          description: month is new in 0.2.0
+          schema: { type: string, enum: [shift, day, week, month], default: shift }
+        - $ref: '#/components/parameters/Scope'
+      responses:
+        '200':
+          description: One row per machine and period
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Kpi' }
+              example:
+                - period: 20260401-A
+                  machine_code: EXT_ELSW_01
+                  availability: 0.7689
+                  performance: 0.9344
+                  quality_rate: 0.9523
+                  oee: 0.6841
+                  produced_m: 32014.3
+                  good_m: 30486.8
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /downtime/summary:
+    get:
+      tags: [kpis]
+      summary: >
+        Downtime minutes by stop reason, largest first (management "Downtime by reason" bars).
+        "Total unplanned + setup" is the sum of duration_min, worked out by the frontend.
+      operationId: getDowntimeSummary
+      x-source: D4_machine_states_counts.csv joined to D4_stop_reasons.csv; cost_egp from D8 DOWNTIME rows
+      x-roles: [engineer, management, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodeQuery'
+        - $ref: '#/components/parameters/ShiftCodeQuery'
+        - $ref: '#/components/parameters/ProductCodeQuery'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: states
+          in: query
+          x-guess: true
+          description: Comma-separated machine states to count. The wireframe total uses UNPLANNED_DOWN and SETUP.
+          schema: { type: string, default: 'UNPLANNED_DOWN,SETUP', example: 'UNPLANNED_DOWN,SETUP' }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One row per stop reason
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DowntimeRow' }
+              example:
+                - { stop_reason_code: SR-03, description: Product changeover / die change, loss_category: Setup, state: SETUP, duration_min: 8148, cost_egp: 6120000 }
+                - { stop_reason_code: SR-12, description: Extruder mechanical breakdown, loss_category: Machine, state: UNPLANNED_DOWN, duration_min: 1442, cost_egp: 1080000 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /energy:
+    get:
+      tags: [kpis]
+      summary: >
+        Energy use and kWh per km (management "Energy" tile: kWh/km for the month, the compared month's kWh/km,
+        total kWh, and the heater / drive+aux / chiller / air bars). Call with group_by=month, scope=plant.
+      operationId: getEnergy
+      x-source: D7_energy_15min.csv
+      x-roles: [engineer, management, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodeQuery'
+        - $ref: '#/components/parameters/ShiftCodeQuery'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: group_by
+          in: query
+          description: month is new in 0.2.0
+          schema: { type: string, enum: [15min, shift, day, month], default: day }
+        - $ref: '#/components/parameters/Scope'
+      responses:
+        '200':
+          description: Energy per period
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/EnergyRow' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /costs/summary:
+    get:
+      tags: [kpis]
+      summary: >
+        Downtime, scrap, rework and energy cost in EGP (management "Cost" table).
+        assumption_items fills the note "downtime & scrap rates are D8 assumptions".
+      operationId: getCostSummary
+      x-source: D4 minutes x D8 DOWNTIME, D5 scrap_m / rework_m x D8 SCRAP / REWORK, D7 total_kwh x D8 ENERGY_TARIFF
+      x-roles: [management, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodeQuery'
+        - $ref: '#/components/parameters/ShiftCodeQuery'
+        - $ref: '#/components/parameters/ProductCodeQuery'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Totals for the period
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CostSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /defects:
+    get:
+      tags: [quality]
+      summary: >
+        Defects, newest first (engineer "Latest defects" list with its Family and Severity filters;
+        each row shows incident_id, defect_code, defect_family, severity and "cause: root_cause_detail (linked_fault_event_id)").
+      operationId: listDefects
+      x-source: D5_defect_register.csv
+      x-roles: [operator, engineer, management, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodeQuery'
+        - name: severity
+          in: query
+          schema: { $ref: '#/components/schemas/Severity' }
+        - name: defect_family_id
+          in: query
+          description: Family filter. Changed in 0.2.0 from the family name to the D5 id (F1 to F5).
+          schema: { $ref: '#/components/schemas/DefectFamilyId' }
+        - $ref: '#/components/parameters/ShiftCodeQuery'
+        - $ref: '#/components/parameters/ProductCodeQuery'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Defects
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Defect' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /defects/summary:
+    get:
+      tags: [quality]
+      summary: >
+        Defect count per family, largest first (management "Defects by family" bars; the "(953)" total is the sum).
+      operationId: getDefectSummary
+      x-source: D5_defect_register.csv
+      x-roles: [engineer, management, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodeQuery'
+        - $ref: '#/components/parameters/ShiftCodeQuery'
+        - $ref: '#/components/parameters/ProductCodeQuery'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: One row per defect family
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DefectFamilyRow' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /defects/{incident_id}:
+    get:
+      tags: [quality]
+      summary: >
+        One defect in full (operator "Defect detail" panel: family, code, severity, confidence,
+        detected by, affected length, QC decision).
+      operationId: getDefect
+      x-source: D5_defect_register.csv (confidence has no source, see Defect.confidence)
+      x-roles: [operator, engineer, management, admin]
+      parameters:
+        - $ref: '#/components/parameters/IncidentIdPath'
+      responses:
+        '200':
+          description: The defect
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Defect' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /defects/{incident_id}/image:
+    get:
+      tags: [quality]
+      summary: >
+        Short-lived signed link to the defect image in MinIO, plus the model's boxes
+        (operator detail panel "D1 image, box = model detection").
+        D1 images are synthetic and have no incident_id, so until real images arrive the backend picks a D1 image
+        of the matching class as a stand-in.
+      operationId: getDefectImage
+      x-guess: true
+      x-source: D1_images (annotations_index.csv for boxes); no link to D5
+      x-roles: [operator, engineer, admin]
+      parameters:
+        - $ref: '#/components/parameters/IncidentIdPath'
+      responses:
+        '200':
+          description: Image link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImageLink' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /alerts:
+    get:
+      tags: [decisions]
+      summary: >
+        Latest alerts, newest first, to fill the operator "Live alerts" table when the page opens
+        (columns Time, Severity, Family, Code, Reel position; clicking a row opens GET /defects/{ref_id}).
+      operationId: listAlerts
+      x-source: built by the alert service from D5 rows as the replay clock passes detected_ts_utc
+      x-roles: [operator, engineer, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodeQuery'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Alerts, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Alert' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /alerts/stream:
+    get:
+      tags: [decisions]
+      summary: Live alerts as Server-Sent Events (operator live alerts list)
+      operationId: streamAlerts
+      x-roles: [operator, engineer, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodeQuery'
+      responses:
+        '200':
+          description: 'An endless text/event-stream. Each event data line is one Alert in JSON.'
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /recommendations:
+    get:
+      tags: [decisions]
+      summary: >
+        Recommendations with score and trust flags (operator "Recommendation" card: action text, "Score 0.82",
+        "[single source]" badge, Acknowledge button).
+      operationId: listRecommendations
+      x-source: none in the CSVs; made by the decision service
+      x-roles: [operator, engineer, management, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodeQuery'
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, acknowledged] }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Recommendations
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Recommendation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /recommendations/{recommendation_id}/acknowledge:
+    post:
+      tags: [decisions]
+      summary: Record that a person saw the recommendation. Never sends a command to a machine.
+      operationId: acknowledgeRecommendation
+      x-roles: [operator, engineer, admin]
+      parameters:
+        - name: recommendation_id
+          in: path
+          required: true
+          schema: { type: string, example: REC-000123 }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, example: Die centring checked }
+      responses:
+        '200':
+          description: Acknowledged
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Recommendation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /health:
+    get:
+      tags: [health]
+      summary: >
+        Latest health of every machine (engineer "All machines now" strip: machine, health index,
+        phase, fault type). New in 0.2.0.
+      operationId: listHealth
+      x-source: D3 last row per machine (health_index, degradation_phase, fault_type)
+      x-roles: [engineer, management, admin]
+      responses:
+        '200':
+          description: One row per machine
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/HealthNow' }
+              example:
+                - { machine_code: EXT_ELSW_01, ts_utc: '2026-04-11T08:00:00Z', health_index: 0.0, degradation_phase: NORMAL, fault_type: null }
+                - { machine_code: EXT_ELSW_03, ts_utc: '2026-04-11T08:00:00Z', health_index: 0.62, degradation_phase: DEGRADED, fault_type: BEARING_WEAR }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /health/{machine_code}:
+    get:
+      tags: [health]
+      summary: >
+        Health of one machine. series fills the "health index, Apr 5 to Apr 11" chart; the rest fills the
+        "Remaining useful life" tile (rul_min, projected_failure_ts_utc) and the "Fault" tile
+        (fault_type, component, degradation_phase, fault_event_id).
+      operationId: getHealth
+      x-source: D3 health_index / rul_min / degradation_phase / fault_event_id; D6_fault_events.csv for component and projected failure
+      x-roles: [engineer, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodePath'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Health for one machine
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /root-causes:
+    get:
+      tags: [health]
+      summary: >
+        Ranked root causes (engineer "Ranked root causes (53 defects on EXT_ELSW_03 since Apr 7)" table and the
+        "Suggested: ..." line under it). Changed in 0.2.0: works over all defects of a machine in a time range,
+        not only one event, and returns a wrapper with the defect count.
+      operationId: listRootCauses
+      x-guess: true
+      x-source: made by the root-cause service from D5 (root_cause_*, cause_source), D3 and D6
+      x-roles: [engineer, management, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodeQuery'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: event_id
+          in: query
+          description: Optional. Rank causes for one defect or fault only (drill-down).
+          schema: { type: string, example: INC-03-00085 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 3, minimum: 1, maximum: 20 }
+      responses:
+        '200':
+          description: Causes, rank 1 first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RootCauseResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /work-orders:
+    get:
+      tags: [health]
+      summary: >
+        Maintenance work orders, newest first (engineer "Work orders" table: WO, Type, Pri, Date / note).
+        Date / note is start_ts_utc plus findings, or "planned" when start_ts_utc is after the replay clock.
+      operationId: listWorkOrders
+      x-source: D6_maintenance_work_orders.csv
+      x-roles: [engineer, management, admin]
+      parameters:
+        - $ref: '#/components/parameters/MachineCodeQuery'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Work orders, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/WorkOrder' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /events/{event_id}:
+    get:
+      tags: [decisions]
+      summary: One event with its history (drill-down). Not on any 0.2.0 wireframe; kept for the traceability page.
+      operationId: getEvent
+      x-roles: [engineer, management, admin]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The event
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /trace/{recommendation_id}:
+    get:
+      tags: [decisions]
+      summary: Chain from a recommendation back to the source events, with the same score and flag at each step. Not on any 0.2.0 wireframe; kept for the traceability page.
+      operationId: getTrace
+      x-roles: [engineer, management, admin]
+      parameters:
+        - name: recommendation_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Steps from source to recommendation
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /whatif:
+    post:
+      tags: [decisions]
+      summary: >
+        Start a what-if simulation (management "What-if" panel and the engineer What-if button:
+        "Stop now: cost / OEE vs Wait 4 h: cost / OEE"). The simulation is not built yet.
+      operationId: startWhatIf
+      x-source: none yet (simulation service, uses D8 cost rates)
+      x-roles: [engineer, management, admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WhatIfRequest' }
+      responses:
+        '202':
+          description: Job accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatIfJob' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /whatif/{job_id}:
+    get:
+      tags: [decisions]
+      summary: What-if job status and, when done, both options side by side
+      operationId: getWhatIf
+      x-roles: [engineer, management, admin]
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatIfJob' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /assistant/ask:
+    post:
+      tags: [assistant]
+      summary: >
+        Ask a question (engineer "Ask assistant" button). The answer only repeats stored values and links
+        each to its source record.
+      operationId: askAssistant
+      x-roles: [engineer, management, admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question]
+              properties:
+                question: { type: string, example: 'Why did scrap rise on EXT_ELSW_03 last week?' }
+      responses:
+        '200':
+          description: Answer with sources
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantAnswer' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /audit-log:
+    get:
+      tags: [admin]
+      summary: Who did what and when (admin page, no wireframe yet)
+      operationId: listAuditLog
+      x-roles: [admin]
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Audit entries, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AuditEntry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /evaluation/results:
+    get:
+      tags: [admin]
+      summary: Stored ablation results, isolated versus coordinated (results page, Week 17, no wireframe yet)
+      operationId: getEvaluationResults
+      x-roles: [engineer, management, admin]
+      responses:
+        '200':
+          description: One row per metric and condition
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/EvaluationRow' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    MachineCodePath:
+      name: machine_code
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/MachineCode' }
+    MachineCodeQuery:
+      name: machine_code
+      in: query
+      description: Leave out for all machines
+      schema: { $ref: '#/components/schemas/MachineCode' }
+    IncidentIdPath:
+      name: incident_id
+      in: path
+      required: true
+      schema: { type: string, example: INC-01-00001 }
+    From:
+      name: from
+      in: query
+      description: Start time, UTC
+      schema: { type: string, format: date-time, example: '2026-04-01T00:00:00Z' }
+    To:
+      name: to
+      in: query
+      description: End time, UTC
+      schema: { type: string, format: date-time, example: '2026-04-08T00:00:00Z' }
+    ShiftCodeQuery:
+      name: shift_code
+      in: query
+      x-guess: true
+      description: Management "Shift" filter (A, B or C, the D4 shift_code). Leave out for all shifts.
+      schema: { type: string, enum: [A, B, C] }
+    ProductCodeQuery:
+      name: product_code
+      in: query
+      description: Management "Product" filter. Leave out for all products.
+      schema: { type: string, example: PRD-A09 }
+    Scope:
+      name: scope
+      in: query
+      x-guess: true
+      description: machine gives one row per machine and period; plant adds all machines into one row (machine_code null).
+      schema: { type: string, enum: [machine, plant], default: machine }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, default: 50, minimum: 1, maximum: 500 }
+
+  responses:
+    Unauthorized:
+      description: Missing, wrong or expired token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Your role may not call this route
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: { type: string, example: Not allowed for role operator }
+    Role:
+      type: string
+      enum: [operator, engineer, management, admin]
+    MachineCode:
+      type: string
+      enum: [EXT_ELSW_01, EXT_ELSW_02, EXT_ELSW_03, EXT_ELSW_04]
+    MachineState:
+      type: string
+      enum: [PRODUCTION, SETUP, PLANNED_DOWN, UNPLANNED_DOWN, NOT_SCHEDULED]
+    Severity:
+      type: string
+      enum: [minor, major, critical]
+    TrustFlag:
+      type: string
+      enum: [conflicting_evidence, single_source, low_trust]
+    EvidenceSource:
+      type: string
+      x-guess: true
+      description: Which kinds of data back a result. Two or more with no conflicting_evidence flag shows as "sensor + defects agree".
+      enum: [sensor, defects, maintenance, energy]
+    DefectFamilyId:
+      type: string
+      description: 'D5 families: F1 Insulation cut, F2 Positional defect, F3 Surface, F4 Dimensional, F5 Contamination / inclusion'
+      enum: [F1, F2, F3, F4, F5]
+    DegradationPhase:
+      type: string
+      enum: [NORMAL, EARLY_DEGRADATION, DEGRADED, CRITICAL, FAILED]
+    FaultType:
+      type: string
+      enum: [BEARING_WEAR, COOLING_FAULT, DIE_WEAR, DRIVE_FAULT, HEATER_FAILURE, MATERIAL_CONTAMINATION, SCREW_BARREL_WEAR]
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string, format: password }
+    User:
+      type: object
+      required: [username, name, role]
+      properties:
+        username: { type: string, example: operator1 }
+        name: { type: string, example: Operator One }
+        role: { $ref: '#/components/schemas/Role' }
+    LoginResponse:
+      type: object
+      required: [access_token, token_type, expires_in, user]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, example: bearer }
+        expires_in: { type: integer, example: 3600 }
+        user: { $ref: '#/components/schemas/User' }
+
+    Machine:
+      type: object
+      required: [machine_code, name]
+      properties:
+        machine_code: { $ref: '#/components/schemas/MachineCode' }
+        name: { type: string }
+    Product:
+      type: object
+      required: [product_code]
+      properties:
+        product_code: { type: string, example: PRD-A09 }
+    Station:
+      type: object
+      required: [order, station_id, name]
+      properties:
+        order: { type: integer }
+        station_id: { type: string }
+        name: { type: string }
+    MachineStatus:
+      type: object
+      required: [machine_code, ts_utc, state]
+      properties:
+        machine_code: { $ref: '#/components/schemas/MachineCode' }
+        ts_utc: { type: string, format: date-time }
+        shift_id: { type: string, example: 20260815-B }
+        state: { $ref: '#/components/schemas/MachineState' }
+        stop_reason_code: { type: string, example: SR-00 }
+        order_id: { type: string, example: PO-01-00270 }
+        product_code: { type: string, example: PRD-A01 }
+        line_speed_m_min: { type: number, example: 101.39 }
+        melt_temp_c: { type: number, example: 182.2 }
+        melt_pressure_bar: { type: number, example: 192.0 }
+        outer_diameter_mm: { type: [number, 'null'], example: 7.15 }
+        eccentricity_pct: { type: [number, 'null'], example: 3.16 }
+        power_kw: { type: number, example: 102.8 }
+    TelemetryPoint:
+      type: object
+      required: [ts_utc]
+      description: ts_utc plus one property per requested signal, for example vibration_rms_mm_s
+      properties:
+        ts_utc: { type: string, format: date-time }
+      additionalProperties: { type: [number, 'null'] }
+
+    Kpi:
+      type: object
+      required: [period, machine_code, availability, performance, quality_rate, oee]
+      properties:
+        period: { type: string, description: 'shift_id, date (2026-05-01), ISO week (2026-W18) or month (2026-05)' }
+        machine_code:
+          description: null when scope=plant
+          oneOf:
+            - { $ref: '#/components/schemas/MachineCode' }
+            - { type: 'null' }
+        availability: { type: number }
+        performance: { type: number }
+        quality_rate: { type: number }
+        oee: { type: number }
+        produced_m: { type: number }
+        good_m: { type: number }
+        scrap_m: { type: number }
+        rework_m: { type: number }
+    DowntimeRow:
+      type: object
+      required: [stop_reason_code, description, duration_min]
+      properties:
+        stop_reason_code: { type: string }
+        description: { type: string }
+        state: { $ref: '#/components/schemas/MachineState' }
+        loss_category: { type: string }
+        duration_min: { type: number }
+        cost_egp: { type: number }
+    EnergyRow:
+      type: object
+      required: [period, total_kwh]
+      properties:
+        period: { type: string, example: 2026-05 }
+        machine_code:
+          description: null when scope=plant
+          oneOf:
+            - { $ref: '#/components/schemas/MachineCode' }
+            - { type: 'null' }
+        extruder_kwh: { type: number }
+        heater_kwh: { type: number }
+        drive_and_aux_kwh: { type: number }
+        chiller_kwh_allocated: { type: number }
+        compressed_air_kwh_allocated: { type: number }
+        total_kwh: { type: number }
+        produced_m: { type: number }
+        kwh_per_km: { type: [number, 'null'] }
+    CostSummary:
+      type: object
+      required: [downtime_cost_egp, scrap_cost_egp, rework_cost_egp, energy_cost_egp]
+      properties:
+        downtime_cost_egp: { type: number, example: 21300000 }
+        scrap_cost_egp: { type: number, example: 6350000 }
+        rework_cost_egp: { type: number, example: 2080000 }
+        energy_cost_egp: { type: number, example: 980000 }
+        assumption_items:
+          type: array
+          x-guess: true
+          description: Which lines use D8 rows marked is_assumption=True (shown as the footnote under the table)
+          items: { type: string, enum: [downtime, scrap, rework, energy] }
+          example: [downtime, scrap, rework]
+
+    Defect:
+      type: object
+      required: [incident_id, machine_code, detected_ts_utc, defect_code, defect_family, severity]
+      properties:
+        incident_id: { type: string, example: INC-01-00001 }
+        machine_code: { $ref: '#/components/schemas/MachineCode' }
+        detected_ts_utc: { type: string, format: date-time }
+        shift_id: { type: string }
+        defect_code: { type: string, example: D-01 }
+        defect_family_id: { $ref: '#/components/schemas/DefectFamilyId' }
+        defect_family: { type: string, example: Positional defect }
+        severity: { $ref: '#/components/schemas/Severity' }
+        detection_method: { type: string, example: vision_system }
+        confidence:
+          type: [number, 'null']
+          x-source: none
+          description: 'From the vision model, null for manual detections. No dataset holds it: D5 has no confidence column and D1 images are not linked to D5.'
+        order_id: { type: string }
+        product_code: { type: string }
+        reel_position_start_m: { type: number, example: 305.9 }
+        affected_length_m: { type: number, example: 318.3 }
+        qc_decision: { type: string, enum: [pass, rework, scrap] }
+        scrap_m: { type: number }
+        rework_m: { type: number }
+        cost_egp: { type: number }
+        root_cause_category: { type: [string, 'null'], example: Machine }
+        root_cause_detail: { type: [string, 'null'], example: Gearbox output bearing wear }
+        cause_source: { type: [string, 'null'], example: BEARING_WEAR }
+        linked_fault_event_id: { type: [string, 'null'], example: FE-03-001 }
+        linked_work_order_id: { type: [string, 'null'] }
+        corrective_action: { type: [string, 'null'] }
+        status: { type: string, enum: [OPEN, CLOSED] }
+    DefectFamilyRow:
+      type: object
+      required: [defect_family, count]
+      properties:
+        defect_family: { type: string }
+        count: { type: integer }
+        scrap_m: { type: number }
+    ImageLink:
+      type: object
+      required: [url, expires_at]
+      properties:
+        url: { type: string, format: uri }
+        mask_url: { type: [string, 'null'], format: uri }
+        expires_at: { type: string, format: date-time }
+        image_file: { type: string, example: fp_train_0000.jpg }
+        width_px: { type: integer, example: 640 }
+        height_px: { type: integer, example: 640 }
+        boxes:
+          type: array
+          description: Boxes drawn on the image. Column names copy D1 annotations_index.csv.
+          items:
+            type: object
+            required: [class_name, x_min_px, y_min_px, x_max_px, y_max_px]
+            properties:
+              class_name: { type: string, enum: [scratch, bubble, lump, discoloration, contamination] }
+              confidence: { type: [number, 'null'], example: 0.88 }
+              x_min_px: { type: number, example: 68 }
+              y_min_px: { type: number, example: 275 }
+              x_max_px: { type: number, example: 184 }
+              y_max_px: { type: number, example: 292 }
+        is_stand_in:
+          type: boolean
+          x-guess: true
+          description: true while the image is a D1 sample of the same class, not a photo of this incident
+
+    Alert:
+      type: object
+      required: [alert_id, ts_utc, machine_code, kind, severity, message]
+      properties:
+        alert_id: { type: string }
+        ts_utc: { type: string, format: date-time }
+        machine_code: { $ref: '#/components/schemas/MachineCode' }
+        kind: { type: string, enum: [defect, health, recommendation] }
+        severity: { $ref: '#/components/schemas/Severity' }
+        message: { type: string, example: 'D-18 Contamination / inclusion at 40,961.9 m' }
+        ref_id: { type: string, description: incident_id or recommendation_id }
+        defect_code: { type: [string, 'null'], example: D-18, description: Set when kind=defect }
+        defect_family: { type: [string, 'null'], example: Contamination / inclusion, description: Set when kind=defect }
+        reel_position_start_m: { type: [number, 'null'], example: 40961.9, description: Set when kind=defect }
+    Recommendation:
+      type: object
+      required: [recommendation_id, created_ts_utc, machine_code, action, score, flags, status]
+      properties:
+        recommendation_id: { type: string, example: REC-000123 }
+        created_ts_utc: { type: string, format: date-time }
+        machine_code: { $ref: '#/components/schemas/MachineCode' }
+        action: { type: string, example: Check die centring }
+        score: { type: number, example: 0.82 }
+        flags:
+          type: array
+          items: { $ref: '#/components/schemas/TrustFlag' }
+        expected_cost_egp: { type: number }
+        status: { type: string, enum: [open, acknowledged] }
+        acknowledged_by: { type: [string, 'null'] }
+        acknowledged_ts_utc: { type: [string, 'null'], format: date-time }
+    Health:
+      type: object
+      required: [machine_code, series]
+      properties:
+        machine_code: { $ref: '#/components/schemas/MachineCode' }
+        series:
+          type: array
+          items:
+            type: object
+            required: [ts_utc, health_index]
+            properties:
+              ts_utc: { type: string, format: date-time }
+              health_index: { type: number }
+              degradation_phase: { $ref: '#/components/schemas/DegradationPhase' }
+        health_index: { type: number, example: 0.62, description: Latest value ("0.62 now") }
+        degradation_phase: { $ref: '#/components/schemas/DegradationPhase' }
+        phase_thresholds:
+          type: object
+          x-guess: true
+          x-source: none (no threshold file; worked out from D3 or set in config)
+          description: Health index where each phase starts, for the dashed line "DEGRADED from 0.35 (approx.)"
+          additionalProperties: { type: number }
+          example: { EARLY_DEGRADATION: 0.05, DEGRADED: 0.35, CRITICAL: 0.7, FAILED: 1.0 }
+        fault_event_id: { type: [string, 'null'], example: FE-03-001 }
+        projected_failure_ts_utc: { type: [string, 'null'], format: date-time, example: '2026-04-12T15:52:00Z', description: '"Expected failure" in the RUL tile' }
+        rul_min: { type: [number, 'null'], example: 1672 }
+        rul_low_min: { type: [number, 'null'], example: 720 }
+        rul_high_min: { type: [number, 'null'], example: 1560 }
+        fault_type:
+          oneOf:
+            - { $ref: '#/components/schemas/FaultType' }
+            - { type: 'null' }
+        fault_confidence: { type: [number, 'null'], example: 0.77 }
+        component: { type: [string, 'null'], example: Gearbox output bearing }
+    HealthNow:
+      type: object
+      required: [machine_code, ts_utc, health_index, degradation_phase]
+      properties:
+        machine_code: { $ref: '#/components/schemas/MachineCode' }
+        ts_utc: { type: string, format: date-time }
+        health_index: { type: number }
+        degradation_phase: { $ref: '#/components/schemas/DegradationPhase' }
+        fault_type:
+          oneOf:
+            - { $ref: '#/components/schemas/FaultType' }
+            - { type: 'null' }
+        rul_min: { type: [number, 'null'] }
+    RootCauseResult:
+      type: object
+      x-guess: true
+      required: [defect_count, causes]
+      properties:
+        machine_code:
+          oneOf:
+            - { $ref: '#/components/schemas/MachineCode' }
+            - { type: 'null' }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        defect_count: { type: integer, example: 53 }
+        causes:
+          type: array
+          items: { $ref: '#/components/schemas/RootCause' }
+        suggested_action: { type: [string, 'null'], example: Replace bearing at next stop }
+        act_before_ts_utc: { type: [string, 'null'], format: date-time, example: '2026-04-12T15:52:00Z' }
+    RootCause:
+      type: object
+      required: [rank, cause, confidence, flags]
+      properties:
+        rank: { type: integer, example: 1 }
+        cause: { type: string, example: Gearbox output bearing wear }
+        category: { type: string, example: Machine }
+        confidence: { type: number, example: 0.57 }
+        flags:
+          type: array
+          items: { $ref: '#/components/schemas/TrustFlag' }
+        evidence_sources:
+          type: array
+          items: { $ref: '#/components/schemas/EvidenceSource' }
+          example: [sensor, defects]
+        defect_count: { type: integer, example: 30 }
+        fault_event_id: { type: [string, 'null'], example: FE-03-001 }
+        evidence_event_ids:
+          type: array
+          items: { type: string }
+        inspection_window: { type: [string, 'null'], example: 'Next planned stop, shift 20260412-B' }
+    WorkOrder:
+      type: object
+      required: [wo_id, machine_code, wo_type, status]
+      properties:
+        wo_id: { type: string, example: WO-02-0018 }
+        machine_code: { $ref: '#/components/schemas/MachineCode' }
+        wo_type: { type: string, enum: [INSPECTION, PREVENTIVE, PREDICTIVE, CORRECTIVE, CORRECTIVE_MINOR] }
+        priority: { type: string, enum: [P1, P2, P3, P4] }
+        fault_event_id: { type: [string, 'null'] }
+        component: { type: string }
+        failure_mode: { type: [string, 'null'] }
+        trigger: { type: string, example: Route (weekly) }
+        reported_ts_utc: { type: string, format: date-time }
+        start_ts_utc: { type: string, format: date-time }
+        end_ts_utc: { type: string, format: date-time }
+        downtime_min: { type: number }
+        total_cost_egp: { type: number }
+        findings: { type: string }
+        action_taken: { type: string }
+        status: { type: string, example: CLOSED, description: 'Every D6 row is CLOSED; the API should show PLANNED when start_ts_utc is after the replay clock' }
+    Event:
+      type: object
+      required: [event_id, ts_utc, source, type]
+      properties:
+        event_id: { type: string }
+        ts_utc: { type: string, format: date-time }
+        source: { type: string, example: vision }
+        type: { type: string, example: defect_detected }
+        score: { type: [number, 'null'] }
+        flags:
+          type: array
+          items: { $ref: '#/components/schemas/TrustFlag' }
+        payload: { type: object }
+    WhatIfRequest:
+      type: object
+      required: [machine_code, options]
+      properties:
+        machine_code: { $ref: '#/components/schemas/MachineCode' }
+        recommendation_id: { type: string }
+        options:
+          type: array
+          items:
+            type: object
+            required: [label, stop_after_hours]
+            properties:
+              label: { type: string, example: Wait 4 h }
+              stop_after_hours: { type: number, example: 4 }
+          example:
+            - { label: Stop now, stop_after_hours: 0 }
+            - { label: Wait 4 h, stop_after_hours: 4 }
+    WhatIfJob:
+      type: object
+      required: [job_id, status]
+      properties:
+        job_id: { type: string }
+        status: { type: string, enum: [queued, running, done, failed] }
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              label: { type: string }
+              total_cost_egp: { type: number }
+              oee: { type: number }
+              scrap_m: { type: number }
+              downtime_min: { type: number }
+    AssistantAnswer:
+      type: object
+      required: [answer, sources]
+      properties:
+        answer: { type: string }
+        sources:
+          type: array
+          items:
+            type: object
+            required: [record_id, kind]
+            properties:
+              record_id: { type: string, example: INC-03-00412 }
+              kind: { type: string, example: defect }
+              value: { type: string, example: '3.4% scrap rate' }
+    AuditEntry:
+      type: object
+      required: [ts_utc, username, action]
+      properties:
+        ts_utc: { type: string, format: date-time }
+        username: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        action: { type: string, example: recommendation.acknowledge }
+        target: { type: string, example: REC-000123 }
+    EvaluationRow:
+      type: object
+      required: [metric, condition, value]
+      properties:
+        metric: { type: string, example: decision_cost_egp }
+        condition: { type: string, enum: [isolated, coordinated] }
+        value: { type: number }
