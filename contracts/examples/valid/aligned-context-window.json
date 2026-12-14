@@ -1,0 +1,22 @@
+{
+  "event_id": "4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a",
+  "event_type": "aligned-context",
+  "schema_version": "1.0",
+  "global_ts": 1786806600000000,
+  "source": "alignment",
+  "scenario_id": "SCN-001",
+  "provenance": "mixed",
+  "line_id": "LINE-01",
+  "machine_id": "EXT_ELSW_01",
+  "payload": {
+    "window_start_ts": 1786806540000000,
+    "window_end_ts": 1786806600000000,
+    "line_state": { "shift_id": "20260815-B", "machine_state": "PRODUCTION", "current_unit_id": "U-000123" },
+    "vision_event_ids": ["3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f"],
+    "shift_event_ids": [],
+    "telemetry_summary": {
+      "vibration_rms_mm_s": { "mean": 2.04, "min": 1.95, "max": 2.11, "count": 12 }
+    },
+    "late_events_count": 0
+  }
+}

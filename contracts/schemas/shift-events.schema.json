@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factory-eyes.local/contracts/v1/shift-events.schema.json",
+  "title": "shift-events topic v1",
+  "description": "Production and machine-state events, modelled on ElSewedy D4 (lengths in metres). Producers: B1 generators, D4 replayer. Consumers: B2 (KPI input), B1 (line state).",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "required": ["machine_id"],
+      "properties": {
+        "event_type": { "const": "shift-events" },
+        "machine_id": { "type": "string", "minLength": 1 },
+        "payload": {
+          "type": "object",
+          "required": ["kind", "shift_id"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": ["shift_start", "shift_end", "state_change", "production_count", "unit_completed"]
+            },
+            "shift_id": { "type": "string", "minLength": 1 },
+            "crew_id": { "type": ["string", "null"] },
+            "shift_length_min": { "type": "number", "exclusiveMinimum": 0 },
+            "machine_state": {
+              "type": "string",
+              "enum": ["PRODUCTION", "SETUP", "PLANNED_DOWN", "UNPLANNED_DOWN", "NOT_SCHEDULED"]
+            },
+            "stop_reason_code": {
+              "description": "D4 code, e.g. SR-00 (running) or SR-12 (mechanical breakdown).",
+              "type": "string",
+              "pattern": "^SR-[0-9]{2}$"
+            },
+            "order_id": { "type": ["string", "null"] },
+            "product_code": { "type": ["string", "null"] },
+            "period_start_ts": { "description": "µs since epoch, UTC", "type": "integer" },
+            "period_end_ts": { "description": "µs since epoch, UTC", "type": "integer" },
+            "produced_m": { "type": "number", "minimum": 0 },
+            "good_m": { "type": "number", "minimum": 0 },
+            "scrap_m": { "type": "number", "minimum": 0 },
+            "rework_m": { "type": "number", "minimum": 0 },
+            "ideal_run_time_min": {
+              "description": "Time the produced length would take at ideal speed (D4). Used for performance.",
+              "type": "number",
+              "minimum": 0
+            },
+            "unit_id": { "type": "string", "minLength": 1 },
+            "length_m": { "type": "number", "exclusiveMinimum": 0 },
+            "unit_quality": { "type": "string", "enum": ["good", "defective"] }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "kind": { "const": "shift_start" } } },
+              "then": { "required": ["shift_length_min"] }
+            },
+            {
+              "if": { "properties": { "kind": { "const": "state_change" } } },
+              "then": { "required": ["machine_state", "stop_reason_code"] }
+            },
+            {
+              "if": { "properties": { "kind": { "const": "production_count" } } },
+              "then": { "required": ["period_start_ts", "period_end_ts", "produced_m", "good_m", "scrap_m"] }
+            },
+            {
+              "if": { "properties": { "kind": { "const": "unit_completed" } } },
+              "then": { "required": ["unit_id", "length_m", "unit_quality"] }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

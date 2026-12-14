@@ -1,0 +1,10 @@
+{
+  "event_id": "6f1c2e3a-4b5d-4e6f-8a7b-9c0d1e2f3a4b",
+  "event_type": "telemetry",
+  "schema_version": "1.0",
+  "source": "sim.telemetry.EXT_ELSW_01",
+  "scenario_id": null,
+  "provenance": "synthetic",
+  "line_id": "LINE-01",
+  "payload": {}
+}
