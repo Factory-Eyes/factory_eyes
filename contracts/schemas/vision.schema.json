@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factory-eyes.local/contracts/v1/vision.schema.json",
+  "title": "vision topic v1 (DRAFT: A1 to confirm in W2)",
+  "description": "Result of inspecting one cable segment (unit). Images stay in object storage; only links travel on Kafka. Producer: A1 vision service. Consumers: B1, B2, F.",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "event_type": { "const": "vision" },
+        "payload": {
+          "type": "object",
+          "required": ["unit_id", "image_uri", "is_defective", "defect_family", "confidence", "model_version"],
+          "additionalProperties": false,
+          "properties": {
+            "unit_id": { "description": "Same id as the unit_completed shift event.", "type": "string", "minLength": 1 },
+            "image_uri": { "type": "string", "pattern": "^s3://[a-z0-9.-]+/.+" },
+            "is_defective": { "type": "boolean" },
+            "defect_family": {
+              "description": "Factory Eyes family (A1 mapping). 'none' for normal units.",
+              "type": "string",
+              "enum": ["none", "cut", "puncture", "missing_element", "positional", "compound"]
+            },
+            "defect_label": {
+              "description": "Original label before mapping: MVTec class or ElSewedy code (e.g. 'D-07').",
+              "type": ["string", "null"]
+            },
+            "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+            "mask_uri": { "type": ["string", "null"], "pattern": "^s3://" },
+            "overlay_uri": { "type": ["string", "null"], "pattern": "^s3://" },
+            "model_version": { "type": "string", "minLength": 1 },
+            "inference_ms": { "type": ["number", "null"], "minimum": 0 },
+            "slow_inference": {
+              "description": "true if inference exceeded 50 ms and the previous prediction was held over (LLD §9.2).",
+              "type": "boolean"
+            }
+          },
+          "if": { "properties": { "is_defective": { "const": false } } },
+          "then": { "properties": { "defect_family": { "const": "none" } } },
+          "else": { "properties": { "defect_family": { "not": { "const": "none" } } } }
+        }
+      }
+    }
+  ]
+}

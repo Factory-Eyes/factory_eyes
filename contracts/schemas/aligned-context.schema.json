@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factory-eyes.local/contracts/v1/aligned-context.schema.json",
+  "title": "aligned-context topic v1 (DRAFT: B1 to define)",
+  "description": "One time window of a line, with events from all sources aligned on corrected time and the line state (LLD §4.4). Producer: B1 time alignment. Consumer: A2 correlation.",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "event_type": { "const": "aligned-context" },
+        "provenance": { "const": "mixed" },
+        "payload": {
+          "type": "object",
+          "required": ["window_start_ts", "window_end_ts", "line_state", "vision_event_ids", "telemetry_summary", "shift_event_ids"],
+          "additionalProperties": false,
+          "properties": {
+            "window_start_ts": { "type": "integer" },
+            "window_end_ts": { "type": "integer" },
+            "line_state": {
+              "type": "object",
+              "required": ["shift_id", "machine_state"],
+              "properties": {
+                "shift_id": { "type": "string" },
+                "machine_state": { "type": "string" },
+                "order_id": { "type": ["string", "null"] },
+                "product_code": { "type": ["string", "null"] },
+                "current_unit_id": { "type": ["string", "null"] }
+              }
+            },
+            "vision_event_ids": { "type": "array", "items": { "type": "string" } },
+            "shift_event_ids": { "type": "array", "items": { "type": "string" } },
+            "telemetry_summary": {
+              "description": "Channel -> statistics over the window.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "mean": { "type": "number" },
+                  "min": { "type": "number" },
+                  "max": { "type": "number" },
+                  "count": { "type": "integer" }
+                }
+              }
+            },
+            "late_events_count": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    }
+  ]
+}

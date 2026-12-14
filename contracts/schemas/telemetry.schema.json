@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factory-eyes.local/contracts/v1/telemetry.schema.json",
+  "title": "telemetry topic v1",
+  "description": "One multi-channel sensor sample from one machine. Sensor channels only: labels such as health_index, rul_min, fault_type and degradation_phase must NOT be sent (they are what the models predict). Producers: B1 generators, D3 replayer. Consumers: A2, B1, B2.",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "required": ["machine_id"],
+      "properties": {
+        "event_type": { "const": "telemetry" },
+        "machine_id": { "type": "string", "minLength": 1 },
+        "payload": {
+          "type": "object",
+          "required": ["machine_state", "readings"],
+          "additionalProperties": false,
+          "properties": {
+            "machine_state": {
+              "description": "Operating state, using the D3 vocabulary.",
+              "type": "string",
+              "enum": ["PRODUCTION", "SETUP", "PLANNED_DOWN", "UNPLANNED_DOWN", "NOT_SCHEDULED"]
+            },
+            "sample_period_ms": {
+              "description": "Nominal sampling period (D3: 5000 ms).",
+              "type": "integer",
+              "minimum": 1
+            },
+            "readings": {
+              "description": "Channel name -> value. Names are snake_case and end with the unit, as in D3 (e.g. vibration_rms_mm_s). null = missing, or NaN replaced by the gateway.",
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]*$",
+                "not": { "enum": ["health_index", "rul_min", "fault_type", "degradation_phase"] }
+              },
+              "additionalProperties": { "type": ["number", "null"] }
+            },
+            "shift_id": { "type": ["string", "null"] },
+            "order_id": { "type": ["string", "null"] },
+            "product_code": { "type": ["string", "null"] }
+          }
+        }
+      }
+    }
+  ]
+}

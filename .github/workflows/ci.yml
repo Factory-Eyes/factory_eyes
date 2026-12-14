@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install ruff
+      - run: ruff check .
+
+  repo-hygiene:
+    name: repo-hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Block committed secrets and data files
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)\.env$|\.csv$|\.xlsx$|\.pt$|\.onnx$' | grep -vE '^data/meta/|/tests/fixtures/' || true)
+          if [ -n "$bad" ]; then
+            echo "These files must not be in git:"; echo "$bad"; exit 1
+          fi
+          echo "OK: no secrets or data files committed"
+
+  compose-check:
+    name: compose-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml
+        run: docker compose --env-file .env.example config --quiet
+
+  contracts:
+    name: contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install jsonschema referencing
+      - run: python contracts/tools/validate_contracts.py

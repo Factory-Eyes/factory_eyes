@@ -18,3 +18,9 @@ __pycache__/
 
 # Node
 node_modules/
+
+# ---- Exceptions: small, team-made CSVs that contain NO plant data ----
+# (must stay at the END of the file: later rules override earlier ones)
+!data/meta/
+!data/meta/**
+!**/tests/fixtures/*.csv

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factory-eyes.local/contracts/v1/dead-letter.schema.json",
+  "title": "dead-letter topic v1",
+  "description": "Events that could not be accepted, with the reason. Producers: D gateway, B1 alignment (late events). Consumers: D, B1 (debugging).",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "event_type": { "const": "dead-letter" },
+        "payload": {
+          "type": "object",
+          "required": ["reason_code", "reason_detail", "original"],
+          "additionalProperties": false,
+          "properties": {
+            "reason_code": {
+              "type": "string",
+              "enum": ["missing_global_ts", "schema_invalid", "unknown_event_type", "bad_json", "late_event"]
+            },
+            "reason_detail": { "type": "string" },
+            "original_topic": { "type": ["string", "null"] },
+            "original": {
+              "description": "The rejected event as received (object, or raw text if it was not valid JSON)."
+            }
+          }
+        }
+      }
+    }
+  ]
+}

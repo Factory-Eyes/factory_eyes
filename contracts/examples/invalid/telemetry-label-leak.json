@@ -1,0 +1,15 @@
+{
+  "event_id": "0b7a2d4e-1f3c-4a5b-9c6d-7e8f9a0b1c2d",
+  "event_type": "telemetry",
+  "schema_version": "1.0",
+  "global_ts": 1786806540000000,
+  "source": "replay.d3.EXT_ELSW_01",
+  "scenario_id": null,
+  "provenance": "elsewedy",
+  "line_id": "LINE-01",
+  "machine_id": "EXT_ELSW_01",
+  "payload": {
+    "machine_state": "PRODUCTION",
+    "readings": { "vibration_rms_mm_s": 1.999, "health_index": 0.0 }
+  }
+}
