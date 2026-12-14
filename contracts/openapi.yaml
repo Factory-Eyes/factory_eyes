@@ -1,13 +1,19 @@
 openapi: 3.1.0
 info:
   title: Factory Eyes API
-  version: 0.2.0
+  version: 0.3.0
   description: >
-    Version 0.2.0 matches Maryam's wireframes of 2026-12-13 (Operator, Engineer, Management).
-    Each path's summary names the wireframe element it fills.
-    Field names copy the ElSewedy CSV columns (D3 to D8) wherever a column exists.
-    x-guess true marks a path, parameter or field whose name is invented, because no LLD
-    (sections 8.2 and 11.2) is in the project yet. x-roles lists who may call each route, also a guess.
+    Version 0.3.0 (2026-12-14) matches the auth service built by B1 (Mariam Mohamed) and the access
+    table in LLD section 8.2. Version 0.2.0 matched Maryam's wireframes of 2026-12-13.
+    All routes, auth included, live under /api/v1 (the LLD's /api/auth/login becomes /api/v1/auth/login).
+    Access is checked by permission, not by role name. x-permission lists the permissions that open a
+    route (any one is enough); "authenticated" means any logged-in user. x-roles lists the roles that
+    hold one of them today, for reading only: the backend checks x-permission.
+    Errors: 401 {"detail":"Invalid or expired token"}, 403 {"detail":"Not allowed for role <role>"}.
+    Tokens are HS256 JWTs that last 30 minutes (expires_in 1800); there is no refresh token yet.
+    Each data route's summary names the wireframe element it fills. Field names copy the ElSewedy CSV
+    columns (D3 to D8) wherever a column exists. x-guess true marks a path, parameter or field whose
+    name is invented, because LLD section 11.2 is not in the project yet.
     x-source names the CSV a field or path is built from; x-source none means no dataset holds it yet.
     All times are UTC; the frontend shows Africa/Cairo.
   license:
@@ -20,7 +26,7 @@ security:
   - bearerAuth: []
 tags:
   - name: auth
-    description: Login and current user
+    description: Login, current user, permissions and user accounts
   - name: plant
     description: Machines, line layout and live machine status
   - name: kpis
@@ -35,7 +41,7 @@ tags:
     description: Retrieval-grounded assistant
   - name: admin
     description: Audit log and evaluation results
-
+ 
 paths:
   /auth/login:
     post:
@@ -44,6 +50,7 @@ paths:
       operationId: login
       security: []
       x-roles: [public]
+      x-permission: public
       requestBody:
         required: true
         content:
@@ -56,14 +63,20 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LoginResponse' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-
+        '401':
+          description: Wrong username or wrong password (the same message for both, so nobody can test which usernames exist)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { detail: Invalid username or password }
+ 
   /auth/me:
     get:
       tags: [auth]
       summary: Who is logged in
       operationId: getMe
       x-roles: [operator, engineer, management, admin]
+      x-permission: authenticated
       responses:
         '200':
           description: The current user
@@ -71,13 +84,83 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-
+ 
+  /auth/permissions:
+    get:
+      tags: [auth]
+      summary: >
+        The current user's permissions. The frontend uses this list to show or hide screens and buttons;
+        the backend still checks the permission on every request.
+      operationId: getMyPermissions
+      x-roles: [operator, engineer, management, admin]
+      x-permission: authenticated
+      responses:
+        '200':
+          description: Role and permissions of the current user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionsResponse' }
+              example:
+                username: operator1
+                role: operator
+                permissions: [view_live_status, view_defects, view_alarms, view_basic_oee, acknowledge_alerts]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+ 
+  /auth/users:
+    get:
+      tags: [auth]
+      summary: List all user accounts (admin page)
+      operationId: listUsers
+      x-roles: [admin]
+      x-permission: [manage_users]
+      responses:
+        '200':
+          description: All users
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UserAccount' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [auth]
+      summary: Create a user account (admin page)
+      operationId: createUser
+      x-roles: [admin]
+      x-permission: [manage_users]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewUser' }
+            example: { username: operator2, name: Operator Two, password: change-me-123, role: operator }
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAccount' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: The username is already taken
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: Invalid body, for example a password shorter than 10 characters
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationError' }
+ 
   /machines:
     get:
       tags: [plant]
       summary: List the extruders (top bar machine picker)
       operationId: listMachines
       x-roles: [operator, engineer, management, admin]
+      x-permission: authenticated
       responses:
         '200':
           description: All machines
@@ -90,7 +173,7 @@ paths:
                 - { machine_code: EXT_ELSW_01, name: Extruder line 1 }
                 - { machine_code: EXT_ELSW_02, name: Extruder line 2 }
         '401': { $ref: '#/components/responses/Unauthorized' }
-
+ 
   /products:
     get:
       tags: [plant]
@@ -98,7 +181,8 @@ paths:
       operationId: listProducts
       x-guess: true
       x-source: D4_production_orders.csv (distinct product_code)
-      x-roles: [engineer, management, admin]
+      x-roles: [operator, engineer, management, admin]
+      x-permission: authenticated
       responses:
         '200':
           description: All products
@@ -111,7 +195,7 @@ paths:
                 - { product_code: PRD-A01 }
                 - { product_code: PRD-A09 }
         '401': { $ref: '#/components/responses/Unauthorized' }
-
+ 
   /machines/{machine_code}/status:
     get:
       tags: [plant]
@@ -120,7 +204,8 @@ paths:
         the Live sensors tiles (melt temp, melt pressure, outer diameter, eccentricity) and the Shift label in the top bar.
       x-source: D3_machine_telemetry_5s / 1min (last row)
       operationId: getMachineStatus
-      x-roles: [operator, engineer, admin]
+      x-roles: [operator, admin]
+      x-permission: [view_live_status]
       parameters:
         - $ref: '#/components/parameters/MachineCodePath'
       responses:
@@ -130,8 +215,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MachineStatus' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-
+ 
   /machines/{machine_code}/telemetry:
     get:
       tags: [plant]
@@ -142,6 +228,7 @@ paths:
       operationId: getTelemetry
       x-source: D3_machine_telemetry_5s / 1min
       x-roles: [engineer, admin]
+      x-permission: [view_sensors]
       parameters:
         - $ref: '#/components/parameters/MachineCodePath'
         - $ref: '#/components/parameters/From'
@@ -170,7 +257,7 @@ paths:
                 items: { $ref: '#/components/schemas/TelemetryPoint' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
+ 
   /line-layout:
     get:
       tags: [plant]
@@ -181,6 +268,7 @@ paths:
       x-guess: true
       x-source: none (hard-coded until the line layout arrives)
       x-roles: [operator, engineer, management, admin]
+      x-permission: authenticated
       responses:
         '200':
           description: Ordered stations
@@ -197,7 +285,7 @@ paths:
                 - { order: 5, station_id: spark, name: Spark tester }
                 - { order: 6, station_id: takeup, name: Take-up }
         '401': { $ref: '#/components/responses/Unauthorized' }
-
+ 
   /kpis:
     get:
       tags: [kpis]
@@ -209,7 +297,8 @@ paths:
         Management "OEE by day and machine" chart: group_by=day, scope=machine.
       operationId: getKpis
       x-source: D4_shift_counts.csv (minute-weighted when rolled up), D4_machine_states_counts.csv when product_code is set
-      x-roles: [operator, engineer, management, admin]
+      x-roles: [operator, management, admin]
+      x-permission: [view_basic_oee, view_oee]
       parameters:
         - $ref: '#/components/parameters/MachineCodeQuery'
         - name: shift_id
@@ -242,7 +331,8 @@ paths:
                   produced_m: 32014.3
                   good_m: 30486.8
         '401': { $ref: '#/components/responses/Unauthorized' }
-
+        '403': { $ref: '#/components/responses/Forbidden' }
+ 
   /downtime/summary:
     get:
       tags: [kpis]
@@ -251,7 +341,8 @@ paths:
         "Total unplanned + setup" is the sum of duration_min, worked out by the frontend.
       operationId: getDowntimeSummary
       x-source: D4_machine_states_counts.csv joined to D4_stop_reasons.csv; cost_egp from D8 DOWNTIME rows
-      x-roles: [engineer, management, admin]
+      x-roles: [management, admin]
+      x-permission: [view_kpis]
       parameters:
         - $ref: '#/components/parameters/MachineCodeQuery'
         - $ref: '#/components/parameters/ShiftCodeQuery'
@@ -277,7 +368,7 @@ paths:
                 - { stop_reason_code: SR-12, description: Extruder mechanical breakdown, loss_category: Machine, state: UNPLANNED_DOWN, duration_min: 1442, cost_egp: 1080000 }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
+ 
   /energy:
     get:
       tags: [kpis]
@@ -286,7 +377,8 @@ paths:
         total kWh, and the heater / drive+aux / chiller / air bars). Call with group_by=month, scope=plant.
       operationId: getEnergy
       x-source: D7_energy_15min.csv
-      x-roles: [engineer, management, admin]
+      x-roles: [management, admin]
+      x-permission: [view_energy]
       parameters:
         - $ref: '#/components/parameters/MachineCodeQuery'
         - $ref: '#/components/parameters/ShiftCodeQuery'
@@ -307,7 +399,7 @@ paths:
                 items: { $ref: '#/components/schemas/EnergyRow' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
+ 
   /costs/summary:
     get:
       tags: [kpis]
@@ -317,6 +409,7 @@ paths:
       operationId: getCostSummary
       x-source: D4 minutes x D8 DOWNTIME, D5 scrap_m / rework_m x D8 SCRAP / REWORK, D7 total_kwh x D8 ENERGY_TARIFF
       x-roles: [management, admin]
+      x-permission: [view_kpis]
       parameters:
         - $ref: '#/components/parameters/MachineCodeQuery'
         - $ref: '#/components/parameters/ShiftCodeQuery'
@@ -331,7 +424,7 @@ paths:
               schema: { $ref: '#/components/schemas/CostSummary' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
+ 
   /defects:
     get:
       tags: [quality]
@@ -340,7 +433,8 @@ paths:
         each row shows incident_id, defect_code, defect_family, severity and "cause: root_cause_detail (linked_fault_event_id)").
       operationId: listDefects
       x-source: D5_defect_register.csv
-      x-roles: [operator, engineer, management, admin]
+      x-roles: [operator, engineer, admin]
+      x-permission: [view_defects]
       parameters:
         - $ref: '#/components/parameters/MachineCodeQuery'
         - name: severity
@@ -364,7 +458,8 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Defect' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-
+        '403': { $ref: '#/components/responses/Forbidden' }
+ 
   /defects/summary:
     get:
       tags: [quality]
@@ -373,6 +468,7 @@ paths:
       operationId: getDefectSummary
       x-source: D5_defect_register.csv
       x-roles: [engineer, management, admin]
+      x-permission: [view_kpis, view_rca]
       parameters:
         - $ref: '#/components/parameters/MachineCodeQuery'
         - $ref: '#/components/parameters/ShiftCodeQuery'
@@ -388,7 +484,8 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/DefectFamilyRow' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-
+        '403': { $ref: '#/components/responses/Forbidden' }
+ 
   /defects/{incident_id}:
     get:
       tags: [quality]
@@ -397,7 +494,8 @@ paths:
         detected by, affected length, QC decision).
       operationId: getDefect
       x-source: D5_defect_register.csv (confidence has no source, see Defect.confidence)
-      x-roles: [operator, engineer, management, admin]
+      x-roles: [operator, engineer, admin]
+      x-permission: [view_defects]
       parameters:
         - $ref: '#/components/parameters/IncidentIdPath'
       responses:
@@ -407,8 +505,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Defect' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-
+ 
   /defects/{incident_id}/image:
     get:
       tags: [quality]
@@ -421,6 +520,7 @@ paths:
       x-guess: true
       x-source: D1_images (annotations_index.csv for boxes); no link to D5
       x-roles: [operator, engineer, admin]
+      x-permission: [view_defects]
       parameters:
         - $ref: '#/components/parameters/IncidentIdPath'
       responses:
@@ -430,8 +530,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ImageLink' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-
+ 
   /alerts:
     get:
       tags: [decisions]
@@ -441,6 +542,7 @@ paths:
       operationId: listAlerts
       x-source: built by the alert service from D5 rows as the replay clock passes detected_ts_utc
       x-roles: [operator, engineer, admin]
+      x-permission: [view_alarms]
       parameters:
         - $ref: '#/components/parameters/MachineCodeQuery'
         - $ref: '#/components/parameters/Limit'
@@ -453,13 +555,15 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Alert' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-
+        '403': { $ref: '#/components/responses/Forbidden' }
+ 
   /alerts/stream:
     get:
       tags: [decisions]
       summary: Live alerts as Server-Sent Events (operator live alerts list)
       operationId: streamAlerts
       x-roles: [operator, engineer, admin]
+      x-permission: [view_alarms]
       parameters:
         - $ref: '#/components/parameters/MachineCodeQuery'
       responses:
@@ -469,7 +573,8 @@ paths:
             text/event-stream:
               schema: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
-
+        '403': { $ref: '#/components/responses/Forbidden' }
+ 
   /recommendations:
     get:
       tags: [decisions]
@@ -478,7 +583,8 @@ paths:
         "[single source]" badge, Acknowledge button).
       operationId: listRecommendations
       x-source: none in the CSVs; made by the decision service
-      x-roles: [operator, engineer, management, admin]
+      x-roles: [operator, engineer, admin]
+      x-permission: [view_alarms]
       parameters:
         - $ref: '#/components/parameters/MachineCodeQuery'
         - name: status
@@ -494,13 +600,15 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Recommendation' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-
+        '403': { $ref: '#/components/responses/Forbidden' }
+ 
   /recommendations/{recommendation_id}/acknowledge:
     post:
       tags: [decisions]
       summary: Record that a person saw the recommendation. Never sends a command to a machine.
       operationId: acknowledgeRecommendation
       x-roles: [operator, engineer, admin]
+      x-permission: [acknowledge_alerts]
       parameters:
         - name: recommendation_id
           in: path
@@ -522,7 +630,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-
+ 
   /health:
     get:
       tags: [health]
@@ -531,7 +639,8 @@ paths:
         phase, fault type). New in 0.2.0.
       operationId: listHealth
       x-source: D3 last row per machine (health_index, degradation_phase, fault_type)
-      x-roles: [engineer, management, admin]
+      x-roles: [engineer, admin]
+      x-permission: [view_rul]
       responses:
         '200':
           description: One row per machine
@@ -545,7 +654,7 @@ paths:
                 - { machine_code: EXT_ELSW_03, ts_utc: '2026-04-11T08:00:00Z', health_index: 0.62, degradation_phase: DEGRADED, fault_type: BEARING_WEAR }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
+ 
   /health/{machine_code}:
     get:
       tags: [health]
@@ -556,6 +665,7 @@ paths:
       operationId: getHealth
       x-source: D3 health_index / rul_min / degradation_phase / fault_event_id; D6_fault_events.csv for component and projected failure
       x-roles: [engineer, admin]
+      x-permission: [view_rul]
       parameters:
         - $ref: '#/components/parameters/MachineCodePath'
         - $ref: '#/components/parameters/From'
@@ -568,7 +678,7 @@ paths:
               schema: { $ref: '#/components/schemas/Health' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
+ 
   /root-causes:
     get:
       tags: [health]
@@ -579,7 +689,8 @@ paths:
       operationId: listRootCauses
       x-guess: true
       x-source: made by the root-cause service from D5 (root_cause_*, cause_source), D3 and D6
-      x-roles: [engineer, management, admin]
+      x-roles: [engineer, admin]
+      x-permission: [view_rca]
       parameters:
         - $ref: '#/components/parameters/MachineCodeQuery'
         - $ref: '#/components/parameters/From'
@@ -599,7 +710,7 @@ paths:
               schema: { $ref: '#/components/schemas/RootCauseResult' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
+ 
   /work-orders:
     get:
       tags: [health]
@@ -608,7 +719,8 @@ paths:
         Date / note is start_ts_utc plus findings, or "planned" when start_ts_utc is after the replay clock.
       operationId: listWorkOrders
       x-source: D6_maintenance_work_orders.csv
-      x-roles: [engineer, management, admin]
+      x-roles: [engineer, admin]
+      x-permission: [view_maintenance_history]
       parameters:
         - $ref: '#/components/parameters/MachineCodeQuery'
         - $ref: '#/components/parameters/From'
@@ -624,13 +736,14 @@ paths:
                 items: { $ref: '#/components/schemas/WorkOrder' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
+ 
   /events/{event_id}:
     get:
       tags: [decisions]
       summary: One event with its history (drill-down). Not on any 0.2.0 wireframe; kept for the traceability page.
       operationId: getEvent
-      x-roles: [engineer, management, admin]
+      x-roles: [operator, engineer, admin]
+      x-permission: [view_alarms]
       parameters:
         - name: event_id
           in: path
@@ -643,14 +756,16 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Event' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-
+ 
   /trace/{recommendation_id}:
     get:
       tags: [decisions]
       summary: Chain from a recommendation back to the source events, with the same score and flag at each step. Not on any 0.2.0 wireframe; kept for the traceability page.
       operationId: getTrace
-      x-roles: [engineer, management, admin]
+      x-roles: [operator, engineer, admin]
+      x-permission: [view_alarms]
       parameters:
         - name: recommendation_id
           in: path
@@ -665,8 +780,9 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Event' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-
+ 
   /whatif:
     post:
       tags: [decisions]
@@ -676,6 +792,7 @@ paths:
       operationId: startWhatIf
       x-source: none yet (simulation service, uses D8 cost rates)
       x-roles: [engineer, management, admin]
+      x-permission: [run_simulations]
       requestBody:
         required: true
         content:
@@ -689,13 +806,14 @@ paths:
               schema: { $ref: '#/components/schemas/WhatIfJob' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
+ 
   /whatif/{job_id}:
     get:
       tags: [decisions]
       summary: What-if job status and, when done, both options side by side
       operationId: getWhatIf
       x-roles: [engineer, management, admin]
+      x-permission: [view_simulation_results]
       parameters:
         - name: job_id
           in: path
@@ -708,8 +826,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/WhatIfJob' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-
+ 
   /assistant/ask:
     post:
       tags: [assistant]
@@ -718,6 +837,7 @@ paths:
         each to its source record.
       operationId: askAssistant
       x-roles: [engineer, management, admin]
+      x-permission: [use_assistant]
       requestBody:
         required: true
         content:
@@ -735,13 +855,14 @@ paths:
               schema: { $ref: '#/components/schemas/AssistantAnswer' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
+ 
   /audit-log:
     get:
       tags: [admin]
       summary: Who did what and when (admin page, no wireframe yet)
       operationId: listAuditLog
       x-roles: [admin]
+      x-permission: [view_audit_log]
       parameters:
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
@@ -756,13 +877,14 @@ paths:
                 items: { $ref: '#/components/schemas/AuditEntry' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
+ 
   /evaluation/results:
     get:
       tags: [admin]
       summary: Stored ablation results, isolated versus coordinated (results page, Week 17, no wireframe yet)
       operationId: getEvaluationResults
-      x-roles: [engineer, management, admin]
+      x-roles: [management, admin]
+      x-permission: [view_reports]
       responses:
         '200':
           description: One row per metric and condition
@@ -772,14 +894,15 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/EvaluationRow' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-
+        '403': { $ref: '#/components/responses/Forbidden' }
+ 
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
-
+ 
   parameters:
     MachineCodePath:
       name: machine_code
@@ -827,24 +950,26 @@ components:
       name: limit
       in: query
       schema: { type: integer, default: 50, minimum: 1, maximum: 500 }
-
+ 
   responses:
     Unauthorized:
       description: Missing, wrong or expired token
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+          example: { detail: Invalid or expired token }
     Forbidden:
-      description: Your role may not call this route
+      description: Valid token, but the user's role lacks the permission this route needs
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+          example: { detail: Not allowed for role operator }
     NotFound:
       description: Not found
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-
+ 
   schemas:
     Error:
       type: object
@@ -854,6 +979,33 @@ components:
     Role:
       type: string
       enum: [operator, engineer, management, admin]
+    Permission:
+      type: string
+      description: >
+        Permission names from LLD section 8.2, plus three added in 0.3.0 (use_assistant, view_audit_log,
+        and run_simulations / view_simulation_results given to engineer). See x-permission on each route.
+      enum:
+        - view_live_status
+        - view_sensors
+        - view_defects
+        - view_alarms
+        - acknowledge_alerts
+        - view_basic_oee
+        - view_oee
+        - view_kpis
+        - view_energy
+        - view_reports
+        - view_rul
+        - view_rca
+        - view_maintenance_history
+        - add_maintenance_notes
+        - close_maintenance_alerts
+        - view_simulation_results
+        - run_simulations
+        - use_assistant
+        - view_audit_log
+        - manage_users
+        - manage_config
     MachineCode:
       type: string
       enum: [EXT_ELSW_01, EXT_ELSW_02, EXT_ELSW_03, EXT_ELSW_04]
@@ -881,7 +1033,7 @@ components:
     FaultType:
       type: string
       enum: [BEARING_WEAR, COOLING_FAULT, DIE_WEAR, DRIVE_FAULT, HEATER_FAILURE, MATERIAL_CONTAMINATION, SCREW_BARREL_WEAR]
-
+ 
     LoginRequest:
       type: object
       required: [username, password]
@@ -895,15 +1047,53 @@ components:
         username: { type: string, example: operator1 }
         name: { type: string, example: Operator One }
         role: { $ref: '#/components/schemas/Role' }
+    UserAccount:
+      type: object
+      required: [username, name, role, active]
+      properties:
+        username: { type: string, example: operator1 }
+        name: { type: string, example: Operator One }
+        role: { $ref: '#/components/schemas/Role' }
+        active: { type: boolean, example: true }
+    NewUser:
+      type: object
+      required: [username, password, role]
+      properties:
+        username: { type: string, example: operator2 }
+        name: { type: string, description: Optional display name, example: Operator Two }
+        password: { type: string, format: password, minLength: 10 }
+        role: { $ref: '#/components/schemas/Role' }
+    PermissionsResponse:
+      type: object
+      required: [username, role, permissions]
+      properties:
+        username: { type: string, example: operator1 }
+        role: { $ref: '#/components/schemas/Role' }
+        permissions:
+          type: array
+          items: { $ref: '#/components/schemas/Permission' }
+    ValidationError:
+      type: object
+      description: FastAPI's standard 422 body
+      required: [detail]
+      properties:
+        detail:
+          type: array
+          items:
+            type: object
+            properties:
+              loc: { type: array, items: { type: [string, integer] } }
+              msg: { type: string }
+              type: { type: string }
     LoginResponse:
       type: object
       required: [access_token, token_type, expires_in, user]
       properties:
         access_token: { type: string }
         token_type: { type: string, example: bearer }
-        expires_in: { type: integer, example: 3600 }
+        expires_in: { type: integer, description: Seconds until the token expires (30 minutes; no refresh token yet), example: 1800 }
         user: { $ref: '#/components/schemas/User' }
-
+ 
     Machine:
       type: object
       required: [machine_code, name]
@@ -946,7 +1136,7 @@ components:
       properties:
         ts_utc: { type: string, format: date-time }
       additionalProperties: { type: [number, 'null'] }
-
+ 
     Kpi:
       type: object
       required: [period, machine_code, availability, performance, quality_rate, oee]
@@ -1007,7 +1197,7 @@ components:
           description: Which lines use D8 rows marked is_assumption=True (shown as the footnote under the table)
           items: { type: string, enum: [downtime, scrap, rework, energy] }
           example: [downtime, scrap, rework]
-
+ 
     Defect:
       type: object
       required: [incident_id, machine_code, detected_ts_utc, defect_code, defect_family, severity]
@@ -1074,7 +1264,7 @@ components:
           type: boolean
           x-guess: true
           description: true while the image is a D1 sample of the same class, not a photo of this incident
-
+ 
     Alert:
       type: object
       required: [alert_id, ts_utc, machine_code, kind, severity, message]
@@ -1286,3 +1476,4 @@ components:
         metric: { type: string, example: decision_cost_egp }
         condition: { type: string, enum: [isolated, coordinated] }
         value: { type: number }
+ 
