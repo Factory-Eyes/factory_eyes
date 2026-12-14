@@ -1,0 +1,5 @@
+# Lint settings for the auth service (CI runs `ruff check .` from the repo root).
+# "app" is this service's own package, so imports from it are grouped as first-party
+# no matter which folder ruff is run from.
+[lint.isort]
+known-first-party = ["app"]
