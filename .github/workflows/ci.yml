@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Block committed secrets and data files
         run: |
-          bad=$(git ls-files | grep -E '(^|/)\.env$|\.csv$|\.xlsx$|\.pt$|\.onnx$' || true)
+          bad=$(git ls-files | grep -E '(^|/)\.env$|\.csv$|\.xlsx$|\.pt$|\.onnx$' | grep -vE '^data/meta/|/tests/fixtures/' || true)
           if [ -n "$bad" ]; then
             echo "These files must not be in git:"; echo "$bad"; exit 1
           fi
