@@ -114,6 +114,18 @@ services:
     networks:
       - backend
 
+          # ---------- One-time job: create Kafka topics ----------
+  kafka-init:
+    image: apache/kafka:4.4.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["bash", "/create-topics.sh"]
+    volumes:
+      - ./infra/kafka/create-topics.sh:/create-topics.sh:ro
+    restart: "no"
+    networks:
+      - backend
 volumes:
   postgres-data:
   timescale-data:
