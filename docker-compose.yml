@@ -37,9 +37,10 @@ services:
       retries: 5
     networks:
       - backend
+
   # ---------- Object storage (images) ----------
   seaweedfs:
-    image: chrislusf/seaweedfs:4.57          # ← the tag you chose in 9a
+    image: chrislusf/seaweedfs:4.57
     restart: unless-stopped
     environment:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY}
@@ -52,22 +53,41 @@ services:
           "credentials":[{"accessKey":"$${S3_ACCESS_KEY}","secretKey":"$${S3_SECRET_KEY}"}],
           "actions":["Admin","Read","Write","List","Tagging"]}]}
         EOF
-        exec weed server -dir=/data -s3 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=1024
+        exec weed server -dir=/data -ip=seaweedfs -ip.bind=0.0.0.0 -s3 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=1024
     volumes:
       - seaweedfs-data:/data
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost:9333/cluster/status || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
     networks:
       - backend
+
+  # ---------- Vector search (assistant) ----------
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - backend
+
 volumes:
   postgres-data:
   timescale-data:
   seaweedfs-data:
+  qdrant-data:
 
 networks:
   backend:
-    internal: true    # private: databases, Kafka, internal services
+    internal: true    # private: databases, storage, Kafka, internal services
   frontend:           # public side: frontend + api (used later)
