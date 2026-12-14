@@ -97,7 +97,19 @@ def get_kpis(user: Annotated[CurrentUser, Depends(require_permission(Permission.
     ...
 ```
 
+## Users in the database (W3, with B2's users table)
+
+When `DATABASE_URL` is set, users are read from and written to the `users` table
+(B2's migration 0003) through `factory_data`. Without it, users live in memory (tests, quick runs).
+
+```powershell
+pip install -e ..\database          # B2's factory_data library, once per venv
+$env:DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@localhost:5433/DBNAME"
+$env:AUTH_DEMO_PASSWORD = "Demo-Pass-123"
+python -m app.seed                   # creates operator1, engineer1, manager1, admin1 (safe to re-run)
+```
+Database tests run only when `TEST_DATABASE_URL` points to an empty test database; otherwise they are skipped.
+
 ## Known limits (to fix later)
-- Users live in memory until B2's `factory_data` library has a users table.
 - No rate limiting or account lockout yet (W11 hardening).
 - No refresh tokens or logout/revocation list yet.

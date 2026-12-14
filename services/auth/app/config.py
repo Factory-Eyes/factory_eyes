@@ -14,6 +14,7 @@ class Settings:
     jwt_issuer: str
     jwt_audience: str
     demo_password: str | None
+    database_url: str | None
 
 
 @lru_cache
@@ -31,4 +32,5 @@ def get_settings() -> Settings:
         jwt_issuer=os.environ.get("JWT_ISSUER", "factory-eyes-auth"),
         jwt_audience=os.environ.get("JWT_AUDIENCE", "factory-eyes-api"),
         demo_password=os.environ.get("AUTH_DEMO_PASSWORD") or None,
+        database_url=os.environ.get("DATABASE_URL") or None,
     )

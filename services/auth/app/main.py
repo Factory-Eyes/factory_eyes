@@ -18,7 +18,7 @@ from .deps import CurrentUser, current_user
 from .rbac import Permission, permissions_for, require_permission
 from .roles import Role
 from .security import create_access_token, verify_password
-from .users import UserStore, seed_demo_users
+from .users import Store, make_store
 
 logger = logging.getLogger("auth")
 
@@ -70,11 +70,10 @@ class NewUser(BaseModel):
     role: Role
 
 
-def create_app(store: UserStore | None = None) -> FastAPI:
+def create_app(store: Store | None = None) -> FastAPI:
     settings = get_settings()  # fails fast if JWT_SECRET is missing or too short
     if store is None:
-        store = UserStore()
-        seed_demo_users(store, settings.demo_password)
+        store = make_store(settings.database_url, settings.demo_password)
 
     app = FastAPI(title="Factory Eyes Auth Service", version="0.2.0")
     app.state.store = store
@@ -125,7 +124,7 @@ def create_app(store: UserStore | None = None) -> FastAPI:
 
     @auth.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
     def create_user(body: NewUser, request: Request, admin: AdminOnly) -> UserOut:
-        store: UserStore = request.app.state.store
+        store: Store = request.app.state.store
         if store.get(body.username) is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already exists")
         user = store.add(body.username, body.password, body.role, name=body.name)
