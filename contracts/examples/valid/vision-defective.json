@@ -1,0 +1,41 @@
+{
+  "event_id": "7f1c2a9e-4b3d-4e8a-9c21-5d6e7f8a9b0c",
+  "event_type": "vision",
+  "schema_version": "1.0",
+  "global_ts": 1766397600000000,
+  "source": "vision.edge-01",
+  "scenario_id": "SCN-001",
+  "provenance": "synthetic",
+  "line_id": "LINE-01",
+  "machine_id": "EXT_ELSW_01",
+  "payload": {
+    "unit_id": "U-000131",
+    "image_uri": "s3://raw-images/d1/test/fp_test_0131.jpg",
+    "is_defective": true,
+    "defect_family": "insulation_cut",
+    "defect_label": "scratch",
+    "confidence": 0.91,
+    "detections": [
+      {
+        "defect_class": "scratch",
+        "d2_code": "D-11",
+        "defect_family": "insulation_cut",
+        "confidence": 0.91,
+        "bbox": [470, 250, 640, 262]
+      },
+      {
+        "defect_class": "bubble",
+        "d2_code": "D-07",
+        "defect_family": "surface",
+        "confidence": 0.87,
+        "bbox": [452, 260, 486, 294]
+      }
+    ],
+    "anomaly_score": 0.93,
+    "mask_uri": null,
+    "overlay_uri": null,
+    "model_version": "yolov8n-w3",
+    "inference_ms": 38.0,
+    "slow_inference": false
+  }
+}

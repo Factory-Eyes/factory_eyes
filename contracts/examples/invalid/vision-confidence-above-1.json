@@ -5,14 +5,14 @@
   "global_ts": 1786806540120000,
   "source": "vision.edge-01",
   "scenario_id": "SCN-001",
-  "provenance": "mvtec",
+  "provenance": "synthetic",
   "line_id": "LINE-01",
   "payload": {
     "unit_id": "U-000123",
-    "image_uri": "s3://raw-images/mvtec/cable/test/cut_outer_insulation/003.png",
+    "image_uri": "s3://raw-images/d1/test/fp_test_0123.jpg",
     "is_defective": true,
-    "defect_family": "cut",
+    "defect_family": "surface",
     "confidence": 87,
-    "model_version": "vision-baseline-0.1"
+    "model_version": "yolov8n-w3"
   }
 }

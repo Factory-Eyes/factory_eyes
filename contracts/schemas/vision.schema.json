@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://factory-eyes.local/contracts/v1/vision.schema.json",
-  "title": "vision topic v1 (DRAFT: A1 to confirm in W2)",
-  "description": "Result of inspecting one cable segment (unit). Images stay in object storage; only links travel on Kafka. Producer: A1 vision service. Consumers: B1, B2, F.",
+  "title": "vision topic v1 (A1 proposal on D's draft)",
+  "description": "Result of inspecting one cable segment (unit). Images stay in object storage; only links travel on Kafka. Producer: A1 vision service. Consumers: B1, B2, F. Families and classes follow ADR 0004 (ElSewedy D1 classes, D2 codes, families F1-F5). The top-level defect_family and confidence describe the most confident detection, so consumers that need one answer per unit can ignore the detections list.",
   "allOf": [
     { "$ref": "envelope.schema.json" },
     {
@@ -17,15 +17,53 @@
             "image_uri": { "type": "string", "pattern": "^s3://[a-z0-9.-]+/.+" },
             "is_defective": { "type": "boolean" },
             "defect_family": {
-              "description": "Factory Eyes family (A1 mapping). 'none' for normal units.",
+              "description": "Factory Eyes family of the most confident detection (ADR 0004): F1 insulation_cut, F2 positional, F3 surface, F4 dimensional, F5 contamination. 'none' for normal units.",
               "type": "string",
-              "enum": ["none", "cut", "puncture", "missing_element", "positional", "compound"]
+              "enum": ["none", "insulation_cut", "positional", "surface", "dimensional", "contamination"]
             },
             "defect_label": {
-              "description": "Original label before mapping: MVTec class or ElSewedy code (e.g. 'D-07').",
+              "description": "Original label of the most confident detection before mapping: ElSewedy D1 class (e.g. 'bubble') or MVTec class. Null for normal units.",
               "type": ["string", "null"]
             },
-            "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+            "confidence": {
+              "description": "Defective units: confidence of the most confident detection. Normal units: confidence that the unit is normal.",
+              "type": "number", "minimum": 0, "maximum": 1
+            },
+            "detections": {
+              "description": "Optional. One item per defect found, most confident first. Empty or absent for normal units.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["defect_class", "d2_code", "defect_family", "confidence", "bbox"],
+                "additionalProperties": false,
+                "properties": {
+                  "defect_class": {
+                    "description": "ElSewedy D1 class.",
+                    "type": "string",
+                    "enum": ["scratch", "bubble", "lump", "discoloration", "contamination"]
+                  },
+                  "d2_code": {
+                    "description": "D2 code from data/meta/defect_type_mapping.csv, e.g. 'D-07'. Null while unconfirmed (discoloration).",
+                    "type": ["string", "null"],
+                    "pattern": "^D-[0-9]{2}$"
+                  },
+                  "defect_family": {
+                    "type": "string",
+                    "enum": ["insulation_cut", "positional", "surface", "dimensional", "contamination"]
+                  },
+                  "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "bbox": {
+                    "description": "[x_min, y_min, x_max, y_max] in image pixels.",
+                    "type": "array", "minItems": 4, "maxItems": 4,
+                    "items": { "type": "number", "minimum": 0 }
+                  }
+                }
+              }
+            },
+            "anomaly_score": {
+              "description": "Optional. PatchCore image score, normalised so 0.5 is the alarm threshold. Safety net for defect types the detector was not trained on. Null if PatchCore did not run.",
+              "type": ["number", "null"], "minimum": 0, "maximum": 1
+            },
             "mask_uri": { "type": ["string", "null"], "pattern": "^s3://" },
             "overlay_uri": { "type": ["string", "null"], "pattern": "^s3://" },
             "model_version": { "type": "string", "minLength": 1 },
@@ -36,7 +74,12 @@
             }
           },
           "if": { "properties": { "is_defective": { "const": false } } },
-          "then": { "properties": { "defect_family": { "const": "none" } } },
+          "then": {
+            "properties": {
+              "defect_family": { "const": "none" },
+              "detections": { "maxItems": 0 }
+            }
+          },
           "else": { "properties": { "defect_family": { "not": { "const": "none" } } } }
         }
       }
