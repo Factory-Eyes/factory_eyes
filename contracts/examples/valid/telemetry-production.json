@@ -1,0 +1,28 @@
+{
+  "event_id": "0b7a2d4e-1f3c-4a5b-9c6d-7e8f9a0b1c2d",
+  "event_type": "telemetry",
+  "schema_version": "1.0",
+  "global_ts": 1786806540000000,
+  "source": "replay.d3.EXT_ELSW_01",
+  "scenario_id": null,
+  "provenance": "elsewedy",
+  "line_id": "LINE-01",
+  "machine_id": "EXT_ELSW_01",
+  "payload": {
+    "machine_state": "PRODUCTION",
+    "sample_period_ms": 5000,
+    "shift_id": "20260815-B",
+    "order_id": "PO-01-00270",
+    "product_code": "PRD-A01",
+    "readings": {
+      "line_speed_m_min": 101.39,
+      "screw_speed_rpm": 69.21,
+      "motor_current_a": 139.0,
+      "melt_pressure_bar": 192.0,
+      "melt_temp_c": 182.2,
+      "vibration_rms_mm_s": 1.999,
+      "gearbox_oil_temp_c": 64.7,
+      "power_kw": 102.8
+    }
+  }
+}

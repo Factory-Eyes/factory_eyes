@@ -1,0 +1,16 @@
+{
+  "event_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+  "event_type": "shift-events",
+  "schema_version": "1.0",
+  "global_ts": 1775016000000000,
+  "source": "replay.d4.EXT_ELSW_01",
+  "scenario_id": null,
+  "provenance": "elsewedy",
+  "line_id": "LINE-01",
+  "machine_id": "EXT_ELSW_01",
+  "payload": {
+    "kind": "state_change",
+    "shift_id": "20260401-A",
+    "machine_state": "UNPLANNED_DOWN"
+  }
+}

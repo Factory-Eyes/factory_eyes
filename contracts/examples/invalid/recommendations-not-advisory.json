@@ -1,0 +1,18 @@
+{
+  "event_id": "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b",
+  "event_type": "recommendations",
+  "schema_version": "1.0",
+  "global_ts": 1786806660000000,
+  "source": "decision",
+  "scenario_id": "SCN-001",
+  "provenance": "mixed",
+  "line_id": "LINE-01",
+  "payload": {
+    "recommendation_id": "REC-0001",
+    "action": "schedule_inspection",
+    "advisory_only": false,
+    "confidence": 0.88,
+    "flags": [],
+    "root_cause": { "label": "bearing_wear", "score": 0.88 }
+  }
+}

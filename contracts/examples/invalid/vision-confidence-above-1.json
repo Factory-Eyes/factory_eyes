@@ -1,0 +1,18 @@
+{
+  "event_id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+  "event_type": "vision",
+  "schema_version": "1.0",
+  "global_ts": 1786806540120000,
+  "source": "vision.edge-01",
+  "scenario_id": "SCN-001",
+  "provenance": "mvtec",
+  "line_id": "LINE-01",
+  "payload": {
+    "unit_id": "U-000123",
+    "image_uri": "s3://raw-images/mvtec/cable/test/cut_outer_insulation/003.png",
+    "is_defective": true,
+    "defect_family": "cut",
+    "confidence": 87,
+    "model_version": "vision-baseline-0.1"
+  }
+}

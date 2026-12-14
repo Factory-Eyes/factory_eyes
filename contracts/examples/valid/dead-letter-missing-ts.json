@@ -1,0 +1,16 @@
+{
+  "event_id": "6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b9c",
+  "event_type": "dead-letter",
+  "schema_version": "1.0",
+  "global_ts": 1786806540300000,
+  "source": "gateway-01",
+  "scenario_id": null,
+  "provenance": "synthetic",
+  "line_id": "LINE-01",
+  "payload": {
+    "reason_code": "missing_global_ts",
+    "reason_detail": "'global_ts' is a required property",
+    "original_topic": "telemetry",
+    "original": { "event_type": "telemetry", "source": "sim.telemetry.EXT_ELSW_01", "payload": {} }
+  }
+}
