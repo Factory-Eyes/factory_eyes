@@ -92,7 +92,8 @@ from app.rbac import Permission, require_permission
 
 # copy the route's x-permission from the OpenAPI file; any one is enough
 @router.get("/kpis")
-def get_kpis(user = Depends(require_permission(Permission.VIEW_BASIC_OEE, Permission.VIEW_OEE))):
+def get_kpis(user: Annotated[CurrentUser, Depends(require_permission(Permission.VIEW_BASIC_OEE,
+                                                                     Permission.VIEW_OEE))]):
     ...
 ```
 

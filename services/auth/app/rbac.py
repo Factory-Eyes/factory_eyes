@@ -7,6 +7,7 @@ F's OpenAPI file (v0.3.0). If several are listed, ANY ONE is enough.
 The check returns 403 if the user's role has none of them.
 """
 from enum import Enum
+from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 
@@ -72,7 +73,8 @@ def has_permission(role: Role, permission: Permission) -> bool:
 
 
 def require_permission(*allowed: Permission):
-    """Use on a route: Depends(require_permission(Permission.VIEW_BASIC_OEE, Permission.VIEW_OEE)).
+    """Use on a route:
+        user: Annotated[CurrentUser, Depends(require_permission(Permission.VIEW_BASIC_OEE, Permission.VIEW_OEE))]
 
     Pass the route's x-permission list. The user needs ANY ONE of them.
     No or bad token -> 401 (from current_user). Valid token, none of the permissions -> 403.
@@ -80,7 +82,7 @@ def require_permission(*allowed: Permission):
     if not allowed:
         raise ValueError("require_permission needs at least one permission")
 
-    def checker(user: CurrentUser = Depends(current_user)) -> CurrentUser:
+    def checker(user: Annotated[CurrentUser, Depends(current_user)]) -> CurrentUser:
         if not any(has_permission(user.role, p) for p in allowed):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                                 detail=f"Not allowed for role {user.role.value}")

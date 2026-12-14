@@ -1,6 +1,6 @@
 """Password hashing (bcrypt) and JWT issue/validation."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 import jwt
@@ -33,7 +33,7 @@ def verify_password(password: str, password_hash: str) -> bool:
 def create_access_token(username: str, role: Role, settings: Settings,
                         now: datetime | None = None, name: str | None = None) -> tuple[str, int]:
     """Return (signed JWT, lifetime in seconds)."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     lifetime = timedelta(minutes=settings.access_token_expire_minutes)
     claims = {
         "sub": username,

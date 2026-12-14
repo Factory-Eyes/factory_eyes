@@ -1,7 +1,7 @@
 """W2 done-when: login returns a signed JWT, invalid and expired tokens are rejected."""
 import base64
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
@@ -10,7 +10,6 @@ from app.roles import Role
 from app.security import create_access_token, hash_password, verify_password
 
 from .conftest import PASSWORD, bearer, login
-
 
 # ---------- password hashing ----------
 
@@ -110,7 +109,7 @@ def test_tampered_token_rejected(client):
 
 
 def test_token_signed_with_other_secret_rejected(client, settings):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     forged = jwt.encode({"sub": "admin1", "role": "admin", "iss": settings.jwt_issuer,
                          "aud": settings.jwt_audience, "iat": now, "exp": now + timedelta(minutes=5)},
                         "attacker-secret-attacker-secret-attacker", algorithm="HS256")
@@ -118,7 +117,7 @@ def test_token_signed_with_other_secret_rejected(client, settings):
 
 
 def test_alg_none_token_rejected(client, settings):
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     unsigned = (_b64({"alg": "none", "typ": "JWT"}) + "." +
                 _b64({"sub": "admin1", "role": "admin", "iss": settings.jwt_issuer,
                       "aud": settings.jwt_audience, "iat": now, "exp": now + 300}) + ".")
@@ -126,7 +125,7 @@ def test_alg_none_token_rejected(client, settings):
 
 
 def test_expired_token_rejected(client, settings):
-    issued = datetime.now(timezone.utc) - timedelta(minutes=31)   # lifetime is 30 min
+    issued = datetime.now(UTC) - timedelta(minutes=31)   # lifetime is 30 min
     token, _ = create_access_token("operator1", Role.OPERATOR, settings, now=issued)
     r = client.get("/api/v1/auth/me", headers=bearer(token))
     assert r.status_code == 401
@@ -134,7 +133,7 @@ def test_expired_token_rejected(client, settings):
 
 
 def test_token_with_unknown_role_rejected(client, settings):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     token = jwt.encode({"sub": "x", "role": "superuser", "iss": settings.jwt_issuer,
                         "aud": settings.jwt_audience, "iat": now, "exp": now + timedelta(minutes=5)},
                        settings.jwt_secret, algorithm="HS256")

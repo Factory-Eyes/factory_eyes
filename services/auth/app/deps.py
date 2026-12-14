@@ -1,6 +1,7 @@
 """Shared FastAPI dependency: who is calling? (token check, used by every protected route)."""
 import logging
 from dataclasses import dataclass
+from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -20,8 +21,8 @@ class CurrentUser:
     name: str
 
 
-def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
-                 cfg: Settings = Depends(get_settings)) -> CurrentUser:
+def current_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+                 cfg: Annotated[Settings, Depends(get_settings)]) -> CurrentUser:
     unauthorized = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid or expired token",

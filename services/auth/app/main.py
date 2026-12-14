@@ -6,6 +6,7 @@ Part 2 (W3): RBAC (app/rbac.py), /auth/permissions, admin user management (/auth
 """
 import logging
 import os
+from typing import Annotated
 
 import bcrypt
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
@@ -30,7 +31,10 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=72)
 
 
-API_PREFIX = "/api/v1"  # the "servers" base URL in F's OpenAPI file
+API_PREFIX = "/api/v1"
+
+# A reusable type: "a logged-in user whose role has manage_users".
+AdminOnly = Annotated[CurrentUser, Depends(require_permission(Permission.MANAGE_USERS))]  # the "servers" base URL in F's OpenAPI file
 
 
 class UserInfo(BaseModel):          # OpenAPI schema "User"
@@ -89,7 +93,8 @@ def create_app(store: UserStore | None = None) -> FastAPI:
     auth = APIRouter(prefix=f"{API_PREFIX}/auth", tags=["auth"])
 
     @auth.post("/login", response_model=TokenResponse)
-    def login(body: LoginRequest, request: Request, cfg: Settings = Depends(get_settings)) -> TokenResponse:
+    def login(body: LoginRequest, request: Request,
+              cfg: Annotated[Settings, Depends(get_settings)]) -> TokenResponse:
         user = request.app.state.store.get(body.username)
         # Always run one bcrypt check so response time does not reveal whether the username exists.
         password_ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)
@@ -103,25 +108,23 @@ def create_app(store: UserStore | None = None) -> FastAPI:
                              user=UserInfo(username=user.username, name=user.name, role=user.role.value))
 
     @auth.get("/me", response_model=UserInfo)
-    def me(user: CurrentUser = Depends(current_user)) -> UserInfo:
+    def me(user: Annotated[CurrentUser, Depends(current_user)]) -> UserInfo:
         return UserInfo(username=user.username, name=user.name, role=user.role.value)
 
     @auth.get("/permissions", response_model=MyPermissions)
-    def my_permissions(user: CurrentUser = Depends(current_user)) -> MyPermissions:
+    def my_permissions(user: Annotated[CurrentUser, Depends(current_user)]) -> MyPermissions:
         """The frontend uses this to decide which screens and buttons to show.
         The backend still checks every request; hiding a button is not security."""
         perms = sorted(p.value for p in permissions_for(user.role))
         return MyPermissions(username=user.username, role=user.role.value, permissions=perms)
 
     @auth.get("/users", response_model=list[UserOut])
-    def list_users(request: Request,
-                   admin: CurrentUser = Depends(require_permission(Permission.MANAGE_USERS))) -> list[UserOut]:
+    def list_users(request: Request, admin: AdminOnly) -> list[UserOut]:
         return [UserOut(username=u.username, name=u.name, role=u.role.value, active=u.active)
                 for u in request.app.state.store.list_all()]
 
     @auth.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-    def create_user(body: NewUser, request: Request,
-                    admin: CurrentUser = Depends(require_permission(Permission.MANAGE_USERS))) -> UserOut:
+    def create_user(body: NewUser, request: Request, admin: AdminOnly) -> UserOut:
         store: UserStore = request.app.state.store
         if store.get(body.username) is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already exists")

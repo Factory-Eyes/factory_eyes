@@ -89,7 +89,8 @@ def test_no_token_gets_401_not_403(client):
 
 def test_forged_admin_role_still_rejected(client):
     """An operator who edits their token to say admin gets 401 (bad signature), never admin rights."""
-    import base64, json
+    import base64
+    import json
     token = token_for(client, "operator1")
     h, p, s = token.split(".")
     claims = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
@@ -215,11 +216,15 @@ def test_matrix_gives_exactly_the_openapi_roles(route):
 
 
 def test_require_permission_any_one_is_enough():
-    from fastapi import Depends, FastAPI
+    from typing import Annotated
+
+    from fastapi import Depends
     from fastapi.testclient import TestClient
+
     from app.main import create_app
     from app.rbac import require_permission
     from app.users import UserStore
+
     from .conftest import PASSWORD
 
     store = UserStore()
@@ -229,7 +234,8 @@ def test_require_permission_any_one_is_enough():
     app = create_app(store)
 
     @app.get("/test/kpis")
-    def kpis(user=Depends(require_permission(Permission.VIEW_BASIC_OEE, Permission.VIEW_OEE))):
+    def kpis(user: Annotated[object, Depends(require_permission(Permission.VIEW_BASIC_OEE,
+                                                                 Permission.VIEW_OEE))]):
         return {"ok": True}
 
     c = TestClient(app)
