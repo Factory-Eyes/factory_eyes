@@ -31,12 +31,13 @@ def verify_password(password: str, password_hash: str) -> bool:
 
 
 def create_access_token(username: str, role: Role, settings: Settings,
-                        now: datetime | None = None) -> tuple[str, int]:
+                        now: datetime | None = None, name: str | None = None) -> tuple[str, int]:
     """Return (signed JWT, lifetime in seconds)."""
     now = now or datetime.now(timezone.utc)
     lifetime = timedelta(minutes=settings.access_token_expire_minutes)
     claims = {
         "sub": username,
+        "name": name or username,  # display name for the top bar
         "role": role.value,
         "iss": settings.jwt_issuer,
         "aud": settings.jwt_audience,

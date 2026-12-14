@@ -40,7 +40,8 @@ def test_login_returns_signed_jwt_with_role(client, settings, username, role):
     assert r.status_code == 200
     body = r.json()
     assert body["token_type"] == "bearer"
-    assert body["role"] == role.value
+    assert body["user"]["role"] == role.value
+    assert body["user"]["username"] == username
     assert body["expires_in"] == 30 * 60
 
     token = body["access_token"]
@@ -72,7 +73,7 @@ def test_disabled_user_cannot_log_in(client):
 
 
 def test_empty_fields_rejected(client):
-    r = client.post("/api/auth/login", json={"username": "", "password": ""})
+    r = client.post("/api/v1/auth/login", json={"username": "", "password": ""})
     assert r.status_code == 422
 
 
@@ -80,17 +81,17 @@ def test_empty_fields_rejected(client):
 
 def test_valid_token_accepted(client):
     token = login(client).json()["access_token"]
-    r = client.get("/api/auth/me", headers=bearer(token))
+    r = client.get("/api/v1/auth/me", headers=bearer(token))
     assert r.status_code == 200
-    assert r.json() == {"username": "operator1", "role": "operator"}
+    assert r.json() == {"username": "operator1", "name": "operator1", "role": "operator"}
 
 
 def test_missing_token_rejected(client):
-    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/v1/auth/me").status_code == 401
 
 
 def test_garbage_token_rejected(client):
-    r = client.get("/api/auth/me", headers=bearer("not.a.jwt"))
+    r = client.get("/api/v1/auth/me", headers=bearer("not.a.jwt"))
     assert r.status_code == 401
 
 
@@ -105,7 +106,7 @@ def test_tampered_token_rejected(client):
     claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
     claims["role"] = "admin"
     forged = f"{header}.{_b64(claims)}.{signature}"
-    assert client.get("/api/auth/me", headers=bearer(forged)).status_code == 401
+    assert client.get("/api/v1/auth/me", headers=bearer(forged)).status_code == 401
 
 
 def test_token_signed_with_other_secret_rejected(client, settings):
@@ -113,7 +114,7 @@ def test_token_signed_with_other_secret_rejected(client, settings):
     forged = jwt.encode({"sub": "admin1", "role": "admin", "iss": settings.jwt_issuer,
                          "aud": settings.jwt_audience, "iat": now, "exp": now + timedelta(minutes=5)},
                         "attacker-secret-attacker-secret-attacker", algorithm="HS256")
-    assert client.get("/api/auth/me", headers=bearer(forged)).status_code == 401
+    assert client.get("/api/v1/auth/me", headers=bearer(forged)).status_code == 401
 
 
 def test_alg_none_token_rejected(client, settings):
@@ -121,13 +122,13 @@ def test_alg_none_token_rejected(client, settings):
     unsigned = (_b64({"alg": "none", "typ": "JWT"}) + "." +
                 _b64({"sub": "admin1", "role": "admin", "iss": settings.jwt_issuer,
                       "aud": settings.jwt_audience, "iat": now, "exp": now + 300}) + ".")
-    assert client.get("/api/auth/me", headers=bearer(unsigned)).status_code == 401
+    assert client.get("/api/v1/auth/me", headers=bearer(unsigned)).status_code == 401
 
 
 def test_expired_token_rejected(client, settings):
     issued = datetime.now(timezone.utc) - timedelta(minutes=31)   # lifetime is 30 min
     token, _ = create_access_token("operator1", Role.OPERATOR, settings, now=issued)
-    r = client.get("/api/auth/me", headers=bearer(token))
+    r = client.get("/api/v1/auth/me", headers=bearer(token))
     assert r.status_code == 401
     assert r.headers["www-authenticate"] == "Bearer"
 
@@ -137,7 +138,7 @@ def test_token_with_unknown_role_rejected(client, settings):
     token = jwt.encode({"sub": "x", "role": "superuser", "iss": settings.jwt_issuer,
                         "aud": settings.jwt_audience, "iat": now, "exp": now + timedelta(minutes=5)},
                        settings.jwt_secret, algorithm="HS256")
-    assert client.get("/api/auth/me", headers=bearer(token)).status_code == 401
+    assert client.get("/api/v1/auth/me", headers=bearer(token)).status_code == 401
 
 
 # ---------- configuration ----------

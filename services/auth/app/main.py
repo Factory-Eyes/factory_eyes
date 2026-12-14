@@ -1,13 +1,22 @@
-"""FastAPI app: POST /api/auth/login and GET /api/auth/me."""
+"""FastAPI app for the auth service.
+
+Routes follow F's OpenAPI file: base path /api/v1, so login is POST /api/v1/auth/login.
+Part 1 (W2): login, /auth/me
+Part 2 (W3): RBAC (app/rbac.py), /auth/permissions, admin user management (/auth/users), CORS
+"""
 import logging
+import os
 
 import bcrypt
-from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .config import Settings, get_settings
-from .security import InvalidTokenError, create_access_token, decode_access_token, verify_password
+from .deps import CurrentUser, current_user
+from .rbac import Permission, permissions_for, require_permission
+from .roles import Role
+from .security import create_access_token, verify_password
 from .users import UserStore, seed_demo_users
 
 logger = logging.getLogger("auth")
@@ -21,16 +30,40 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=72)
 
 
-class TokenResponse(BaseModel):
+API_PREFIX = "/api/v1"  # the "servers" base URL in F's OpenAPI file
+
+
+class UserInfo(BaseModel):          # OpenAPI schema "User"
+    username: str
+    name: str
+    role: str
+
+
+class TokenResponse(BaseModel):     # OpenAPI schema "LoginResponse"
     access_token: str
     token_type: str = "bearer"
     expires_in: int
-    role: str
+    user: UserInfo
 
 
-class Me(BaseModel):
+class MyPermissions(BaseModel):
     username: str
     role: str
+    permissions: list[str]
+
+
+class UserOut(BaseModel):
+    username: str
+    name: str
+    role: str
+    active: bool
+
+
+class NewUser(BaseModel):
+    username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    name: str | None = Field(default=None, max_length=100)
+    password: str = Field(min_length=10, max_length=72)
+    role: Role
 
 
 def create_app(store: UserStore | None = None) -> FastAPI:
@@ -39,31 +72,23 @@ def create_app(store: UserStore | None = None) -> FastAPI:
         store = UserStore()
         seed_demo_users(store, settings.demo_password)
 
-    app = FastAPI(title="Factory Eyes Auth Service", version="0.1.0")
+    app = FastAPI(title="Factory Eyes Auth Service", version="0.2.0")
     app.state.store = store
-    bearer = HTTPBearer(auto_error=False)
 
-    def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-                     cfg: Settings = Depends(get_settings)) -> Me:
-        unauthorized = HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-        if credentials is None or credentials.scheme.lower() != "bearer":
-            raise unauthorized
-        try:
-            claims = decode_access_token(credentials.credentials, cfg)
-        except InvalidTokenError as exc:
-            logger.info("token rejected: %s", exc)
-            raise unauthorized
-        return Me(username=claims["sub"], role=claims["role"])
+    # Let the frontend (another port = another "origin") call this service from the browser.
+    origins = [o.strip() for o in os.environ.get(
+        "CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",") if o.strip()]
+    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False,
+                       allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
+    # Service health check for Docker. Not under /api/v1 (there, /health means machine health).
     @app.get("/health")
     def health() -> dict:
         return {"status": "ok"}
 
-    @app.post("/api/auth/login", response_model=TokenResponse)
+    auth = APIRouter(prefix=f"{API_PREFIX}/auth", tags=["auth"])
+
+    @auth.post("/login", response_model=TokenResponse)
     def login(body: LoginRequest, request: Request, cfg: Settings = Depends(get_settings)) -> TokenResponse:
         user = request.app.state.store.get(body.username)
         # Always run one bcrypt check so response time does not reveal whether the username exists.
@@ -72,15 +97,39 @@ def create_app(store: UserStore | None = None) -> FastAPI:
             logger.info("login failed for username=%r", body.username)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                                 detail="Invalid username or password")
-        token, expires_in = create_access_token(user.username, user.role, cfg)
+        token, expires_in = create_access_token(user.username, user.role, cfg, name=user.name)
         logger.info("login ok for username=%r role=%s", user.username, user.role.value)
-        return TokenResponse(access_token=token, expires_in=expires_in, role=user.role.value)
+        return TokenResponse(access_token=token, expires_in=expires_in,
+                             user=UserInfo(username=user.username, name=user.name, role=user.role.value))
 
-    @app.get("/api/auth/me", response_model=Me)
-    def me(user: Me = Depends(current_user)) -> Me:
-        """Any protected route uses the same current_user dependency."""
-        return user
+    @auth.get("/me", response_model=UserInfo)
+    def me(user: CurrentUser = Depends(current_user)) -> UserInfo:
+        return UserInfo(username=user.username, name=user.name, role=user.role.value)
 
+    @auth.get("/permissions", response_model=MyPermissions)
+    def my_permissions(user: CurrentUser = Depends(current_user)) -> MyPermissions:
+        """The frontend uses this to decide which screens and buttons to show.
+        The backend still checks every request; hiding a button is not security."""
+        perms = sorted(p.value for p in permissions_for(user.role))
+        return MyPermissions(username=user.username, role=user.role.value, permissions=perms)
+
+    @auth.get("/users", response_model=list[UserOut])
+    def list_users(request: Request,
+                   admin: CurrentUser = Depends(require_permission(Permission.MANAGE_USERS))) -> list[UserOut]:
+        return [UserOut(username=u.username, name=u.name, role=u.role.value, active=u.active)
+                for u in request.app.state.store.list_all()]
+
+    @auth.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+    def create_user(body: NewUser, request: Request,
+                    admin: CurrentUser = Depends(require_permission(Permission.MANAGE_USERS))) -> UserOut:
+        store: UserStore = request.app.state.store
+        if store.get(body.username) is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already exists")
+        user = store.add(body.username, body.password, body.role, name=body.name)
+        logger.info("admin=%r created user=%r role=%s", admin.username, user.username, user.role.value)
+        return UserOut(username=user.username, name=user.name, role=user.role.value, active=user.active)
+
+    app.include_router(auth)
     return app
 
 

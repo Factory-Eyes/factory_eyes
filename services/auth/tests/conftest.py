@@ -34,7 +34,7 @@ def client(settings):
 
 
 def login(client, username="operator1", password=PASSWORD):
-    return client.post("/api/auth/login", json={"username": username, "password": password})
+    return client.post("/api/v1/auth/login", json={"username": username, "password": password})
 
 
 def bearer(token):
