@@ -32,3 +32,11 @@ jobs:
             echo "These files must not be in git:"; echo "$bad"; exit 1
           fi
           echo "OK: no secrets or data files committed"
+
+  compose-check:
+    name: compose-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml
+        run: docker compose --env-file .env.example config --quiet
