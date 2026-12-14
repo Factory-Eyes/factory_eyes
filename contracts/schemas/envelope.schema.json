@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factory-eyes.local/contracts/v1/envelope.schema.json",
+  "title": "Factory Eyes event envelope v1",
+  "description": "Fields every message on every Kafka topic has. LLD §4.2-4.3, §10.1.",
+  "type": "object",
+  "required": [
+    "event_id",
+    "event_type",
+    "schema_version",
+    "global_ts",
+    "source",
+    "scenario_id",
+    "provenance",
+    "line_id",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {
+      "description": "Unique id (UUID v4) chosen by the producer. Consumers use it to ignore duplicates.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "event_type": {
+      "description": "Equal to the topic name. The gateway routes on this field.",
+      "type": "string",
+      "enum": ["vision", "telemetry", "shift-events", "aligned-context", "recommendations", "dead-letter"]
+    },
+    "schema_version": {
+      "description": "MAJOR.MINOR of the payload schema. A MAJOR change breaks consumers.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    },
+    "global_ts": {
+      "description": "Factory clock time of the observation: integer microseconds since 1970-01-01 UTC. Mandatory (LLD §4.3). Written by the source, including its small simulated clock error.",
+      "type": "integer",
+      "minimum": 946684800000000,
+      "maximum": 4102444800000000
+    },
+    "source": {
+      "description": "Id of the producing component, e.g. 'sim.telemetry.EXT_ELSW_01'.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,99}$"
+    },
+    "scenario_id": {
+      "description": "Simulation scenario that produced the event, or null for non-scenario data.",
+      "type": ["string", "null"],
+      "maxLength": 100
+    },
+    "provenance": {
+      "description": "Origin of the underlying data (LLD §10.1). 'mixed' = combines several origins.",
+      "type": "string",
+      "enum": ["mvtec", "synthetic", "elsewedy", "mixed"]
+    },
+    "line_id": {
+      "description": "Production line the event belongs to.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50
+    },
+    "machine_id": {
+      "description": "Machine code (D9 key), e.g. 'EXT_ELSW_01'. Optional for line-level events.",
+      "type": ["string", "null"],
+      "maxLength": 50
+    },
+    "payload": {
+      "description": "Topic-specific body, defined in <topic>.schema.json.",
+      "type": "object"
+    },
+    "gateway": {
+      "description": "Added by the edge gateway only. Producers must not set it.",
+      "type": "object",
+      "required": ["ingest_ts", "gateway_id", "quality_flags"],
+      "additionalProperties": false,
+      "properties": {
+        "ingest_ts": { "type": "integer", "minimum": 946684800000000 },
+        "gateway_id": { "type": "string" },
+        "quality_flags": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}
