@@ -405,13 +405,14 @@ class AppUser(Base):
 
     __tablename__ = 'users'
     __table_args__ = (
-        CheckConstraint("role = ANY (ARRAY['operator'::text, 'maintenance_quality_engineer'::text, "
-                        "'plant_management'::text, 'admin'::text])", name='users_role_check'),
+        CheckConstraint("role = ANY (ARRAY['operator'::text, 'engineer'::text, 'management'::text, "
+                        "'admin'::text])", name='users_role_check'),
         CheckConstraint('username = lower(username) AND length(username) > 0', name='users_username_check'),
         PrimaryKeyConstraint('username', name='users_pkey'),
     )
 
     username: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(Text, nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('true'))
