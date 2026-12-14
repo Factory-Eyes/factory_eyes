@@ -2,7 +2,7 @@
 from alembic import command
 from sqlalchemy import create_engine, inspect
 
-EXPECTED = {"machine", "shift", "stop_reason", "production_order", "machine_state", "shift_kpi",
+EXPECTED = {"users", "machine", "shift", "stop_reason", "production_order", "machine_state", "shift_kpi",
             "fault_event", "work_order", "defect", "energy_reading", "telemetry_reading"}
 
 
@@ -21,6 +21,6 @@ def test_up_down_up(alembic_cfg, test_url):
 
 def test_every_table_has_provenance(migrated, test_url):
     insp = inspect(create_engine(test_url))
-    for t in EXPECTED:
+    for t in EXPECTED - {"users"}:  # users is app data, not a raw record
         cols = {c["name"] for c in insp.get_columns(t)}
         assert {"source_file", "loaded_at"} <= cols, t
