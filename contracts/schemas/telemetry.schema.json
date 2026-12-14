@@ -18,7 +18,7 @@
             "machine_state": {
               "description": "Operating state, using the D3 vocabulary.",
               "type": "string",
-              "enum": ["PRODUCTION", "SETUP", "PLANNED_DOWN", "UNPLANNED_DOWN"]
+              "enum": ["PRODUCTION", "SETUP", "PLANNED_DOWN", "UNPLANNED_DOWN", "NOT_SCHEDULED"]
             },
             "sample_period_ms": {
               "description": "Nominal sampling period (D3: 5000 ms).",
