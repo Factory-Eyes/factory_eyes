@@ -1,0 +1,23 @@
+{
+  "event_id": "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b",
+  "event_type": "recommendations",
+  "schema_version": "1.0",
+  "global_ts": 1786806660000000,
+  "source": "decision",
+  "scenario_id": "SCN-001",
+  "provenance": "mixed",
+  "line_id": "LINE-01",
+  "machine_id": "EXT_ELSW_01",
+  "payload": {
+    "recommendation_id": "REC-0001",
+    "action": "schedule_inspection",
+    "advisory_only": true,
+    "window_start_ts": 1786806660000000,
+    "window_end_ts": 1786821060000000,
+    "confidence": 0.39,
+    "flags": ["conflicting_evidence"],
+    "root_cause": { "label": "bearing_wear", "score": 0.39 },
+    "estimated_cost_of_inaction": { "amount": 3200, "currency": "USD", "basis": "placeholder" },
+    "simulation_validation": null
+  }
+}

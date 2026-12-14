@@ -51,7 +51,7 @@
     "provenance": {
       "description": "Origin of the underlying data (LLD §10.1). 'mixed' = combines several origins.",
       "type": "string",
-      "enum": ["mvtec", "synthetic", "elsewedy", "mixed"]
+      "enum": ["mvtec", "synthetic", "elsewedy", "mixed", "unknown"]
     },
     "line_id": {
       "description": "Production line the event belongs to.",
