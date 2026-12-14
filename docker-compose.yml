@@ -126,6 +126,26 @@ services:
     restart: "no"
     networks:
       - backend
+
+  # ---------- Auth service (B1) ----------
+  auth:
+    build: ./services/auth
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES}
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      AUTH_DEMO_PASSWORD: ${AUTH_DEMO_PASSWORD}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - backend
 volumes:
   postgres-data:
   timescale-data:
