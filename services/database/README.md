@@ -13,8 +13,8 @@ from factory_data import session_scope, repositories as repo
 
 with session_scope() as s:
     repo.list_machines(s)
-    repo.shift_kpis(s, machine_code="EXT_ELSW_01")
-    repo.telemetry(s, "EXT_ELSW_01", datetime(2026, 4, 1, tzinfo=UTC), datetime(2026, 4, 2, tzinfo=UTC))
+    repo.shift_kpis(s, machine_code="<machine_code>")
+    repo.telemetry(s, "<machine_code>", datetime(2026, 4, 1, tzinfo=UTC), datetime(2026, 4, 2, tzinfo=UTC))
 ```
 `telemetry()` hides the prediction targets (fault_type, health_index, rul_min, degradation_phase)
 unless `include_labels=True`. Lists like `Machine.telemetry_reading` raise instead of loading

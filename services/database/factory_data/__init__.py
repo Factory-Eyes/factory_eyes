@@ -6,7 +6,7 @@ B1 and F use these functions instead of writing SQL. Example:
 
     with session_scope() as s:
         machines = repo.list_machines(s)
-        kpis = repo.shift_kpis(s, machine_code="EXT_ELSW_01")
+        kpis = repo.shift_kpis(s, machine_code="<machine_code>")
 """
 from factory_data.db import get_engine, session_scope
 

@@ -123,7 +123,7 @@ CREATE TABLE work_order (
     machine_code     TEXT NOT NULL REFERENCES machine,
     wo_type          TEXT NOT NULL,
     priority         TEXT,
-    fault_event_id   TEXT UNIQUE REFERENCES fault_event,   -- 0..1 : 0..1 (42 pairs)
+    fault_event_id   TEXT UNIQUE REFERENCES fault_event,   -- 0..1 : 0..1
     component        TEXT,
     failure_mode     TEXT,
     reported_ts_utc  TIMESTAMPTZ,
