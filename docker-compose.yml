@@ -146,12 +146,50 @@ services:
       start_period: 10s
     networks:
       - backend
+
+  # ---------- Simulated factory clock (D) ----------
+  clock:
+    build:
+      context: .
+      dockerfile: services/streaming/Dockerfile
+    image: factory-eyes/streaming:dev
+    command: ["uvicorn", "--factory", "streaming.clock.app:create_app", "--host", "0.0.0.0", "--port", "8000"]
+    restart: unless-stopped
+    environment:
+      CLOCK_SPEED: ${CLOCK_SPEED:-1}
+      CLOCK_SEED: ${CLOCK_SEED:-42}
+      CLOCK_START_US: ${CLOCK_START_US:-}
+    networks:
+      - backend
+
+  # ---------- Edge gateway (D) ----------
+  edge-gateway:
+    build:
+      context: .
+      dockerfile: services/streaming/Dockerfile
+    image: factory-eyes/streaming:dev
+    depends_on:
+      clock:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    environment:
+      GATEWAY_ID: gateway-01
+      KAFKA_BOOTSTRAP: kafka:9092
+      CLOCK_URL: http://clock:8000
+    volumes:
+      - gateway-buffer:/data
+    networks:
+      - backend
+
 volumes:
   postgres-data:
   timescale-data:
   seaweedfs-data:
   qdrant-data:
   kafka-data:
+  gateway-buffer:
 networks:
   backend:
     internal: true    # private: databases, storage, Kafka, internal services

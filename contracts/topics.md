@@ -21,8 +21,12 @@ Every message uses the envelope in `schemas/envelope.schema.json`.
 - Adding an optional field = MINOR version (1.0 → 1.1).
   Renaming/removing a field = MAJOR version (2.0) and needs every consumer's approval.
 - Images never travel on Kafka: only object-store links (`s3://...`).
+- Ground truth never travels on Kafka: a scenario's true answers (fault type,
+  health index, RUL, degradation phase, defect-to-cause links) are written to a
+  separate ground-truth file per run, used only by the evaluation.
+- Sources send edge events (telemetry, shift-events, vision) to the gateway by
+  HTTP (ADR 0006); the gateway writes `gateway.ingest_ts` (ADR 0005).
 
 ## Open questions (to confirm in review)
-- Does A1's vision service send through the gateway or straight to Kafka?
 - `aligned-context` payload: B1 to define (draft only in v1).
 - `recommendations` payload: B2 to define (draft only in v1).

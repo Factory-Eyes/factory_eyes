@@ -1,0 +1,21 @@
+# Used by builds whose context is the repo root (e.g. services/streaming).
+# Keeps the build small and keeps secrets and data out of images.
+.git
+.github
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/node_modules
+.env
+.env.*
+!.env.example
+data
+**/*.csv
+**/*.xlsx
+**/*.pt
+**/*.pth
+**/*.onnx
+docs
+evaluation
+frontend
