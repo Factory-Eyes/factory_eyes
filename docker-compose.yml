@@ -127,17 +127,46 @@ services:
     networks:
       - backend
 
-  # ---------- Auth service (B1) ----------
+  # ---------- Login server: Keycloak single sign-on (B1) ----------
+  # Users log in here (http://localhost:8081). It stores the passwords and signs tokens.
+  # Dev mode: the realm in infra/keycloak is imported on start. Admin console: http://localhost:8081/admin
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.7.2
+    command: ["start-dev", "--import-realm"]
+    restart: unless-stopped
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL}       # tokens always say this issuer
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"   # lets other services use http://keycloak:8080
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "127.0.0.1:8081:8080"                    # only this computer can open it
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ./infra/keycloak/factory-eyes-realm.json:/opt/keycloak/data/import/factory-eyes-realm.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    networks:
+      - backend
+      - frontend
+
+  # ---------- Auth service (B1): checks Keycloak tokens and roles ----------
   auth:
     build: ./services/auth
     restart: unless-stopped
+    depends_on:
+      keycloak:
+        condition: service_healthy
     environment:
-      JWT_SECRET: ${JWT_SECRET}
-      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES}
-      JWT_ISSUER: ${JWT_ISSUER}
-      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      OIDC_ISSUER: ${KEYCLOAK_PUBLIC_URL}/realms/factory-eyes
+      OIDC_JWKS_URL: http://keycloak:8080/realms/factory-eyes/protocol/openid-connect/certs
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE}
       CORS_ORIGINS: ${CORS_ORIGINS}
-      AUTH_DEMO_PASSWORD: ${AUTH_DEMO_PASSWORD}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 10s
@@ -190,6 +219,7 @@ volumes:
   qdrant-data:
   kafka-data:
   gateway-buffer:
+  keycloak-data:
 networks:
   backend:
     internal: true    # private: databases, storage, Kafka, internal services

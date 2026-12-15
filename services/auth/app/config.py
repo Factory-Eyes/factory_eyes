@@ -1,34 +1,27 @@
-"""Settings read from environment variables. No secret is ever hardcoded."""
+"""Settings read from environment variables. No secret is needed any more:
+Keycloak signs tokens with its private key, and we only need its public keys."""
 import os
 from dataclasses import dataclass
 from functools import lru_cache
 
-MIN_SECRET_LENGTH = 32
-
 
 @dataclass(frozen=True)
 class Settings:
-    jwt_secret: str
-    jwt_algorithm: str
-    access_token_expire_minutes: int
-    jwt_issuer: str
-    jwt_audience: str
-    demo_password: str | None
+    issuer: str      # who must have made the token, e.g. http://localhost:8081/realms/factory-eyes
+    audience: str    # who the token must be for: this API
+    jwks_url: str    # where Keycloak publishes its public keys
 
 
 @lru_cache
 def get_settings() -> Settings:
-    secret = os.environ.get("JWT_SECRET", "")
-    if len(secret) < MIN_SECRET_LENGTH:
+    issuer = os.environ.get("OIDC_ISSUER", "").rstrip("/")
+    if not issuer:
         raise RuntimeError(
-            f"JWT_SECRET must be set and at least {MIN_SECRET_LENGTH} characters long. "
-            "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+            "OIDC_ISSUER must be set, for example http://localhost:8081/realms/factory-eyes"
         )
     return Settings(
-        jwt_secret=secret,
-        jwt_algorithm="HS256",
-        access_token_expire_minutes=int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", "30")),
-        jwt_issuer=os.environ.get("JWT_ISSUER", "factory-eyes-auth"),
-        jwt_audience=os.environ.get("JWT_AUDIENCE", "factory-eyes-api"),
-        demo_password=os.environ.get("AUTH_DEMO_PASSWORD") or None,
+        issuer=issuer,
+        audience=os.environ.get("OIDC_AUDIENCE", "factory-eyes-api"),
+        # Inside Docker the service reaches Keycloak by its service name, so this can differ from the issuer.
+        jwks_url=os.environ.get("OIDC_JWKS_URL") or f"{issuer}/protocol/openid-connect/certs",
     )

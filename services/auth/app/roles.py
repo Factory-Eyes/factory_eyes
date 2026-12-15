@@ -1,9 +1,9 @@
-"""The four roles from the RBAC table in LLD section 8.2.
+"""The four roles from the RBAC table in LLD section 8.2. They are realm roles in Keycloak.
 
 The string values match the Role enum in F's OpenAPI file (docs/openapi).
 
-Part 1 (W2) only puts the role inside the token. Part 2 (W3) adds the
-middleware that allows or denies each request by role.
+Keycloak puts the user's roles in the token (realm_access.roles);
+app/rbac.py decides what each role may do.
 """
 from enum import Enum
 

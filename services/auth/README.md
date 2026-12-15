@@ -1,103 +1,75 @@
 # Auth service
 
-Owner: B1 (Mariam Mohamed). LLD section 8.2. Paths, role names and response shapes follow F's OpenAPI file (base path `/api/v1`).
+Owner: B1 (Mariam Mohamed). LLD section 8.2, updated for single sign-on (SSO) with Keycloak (ADR 0007).
+Paths and role names follow F's OpenAPI file (base path `/api/v1`).
 
-What it does now (W2):
-- `POST /api/v1/auth/login` checks username and password and returns a signed JWT (HS256).
-- Passwords are stored only as bcrypt hashes (cost 12).
-- Tokens carry `sub`, `role`, `iss`, `aud`, `iat`, `nbf`, `exp`, `jti` and expire after `ACCESS_TOKEN_EXPIRE_MINUTES` (default 30).
-- `GET /api/v1/auth/me` is a protected route: it returns 401 for a missing, malformed, tampered, wrongly signed, `alg=none`, expired or unknown-role token.
-- `GET /health` for the compose health check.
+## How login works now
 
-Part 2 (W3):
-- RBAC: every action is a permission (`app/rbac.py`), each role has a fixed set (the LLD 8.2 matrix). Routes use `Depends(require_permission(...))`. No or bad token gives 401, valid token with the wrong role gives 403.
-- `GET /api/v1/auth/permissions`: the caller's role and permission list, so the frontend can choose screens.
-- `GET /api/v1/auth/users`, `POST /api/v1/auth/users`: admin-only user management.
-- CORS so the frontend can call the service from the browser (`CORS_ORIGINS`).
-- Seeded users: one per role when `AUTH_DEMO_PASSWORD` is set.
+1. The user opens the dashboard and is sent to **Keycloak** (http://localhost:8081) to log in.
+2. Keycloak checks the password (it stores the hashes, locks out repeated wrong guesses) and gives the
+   dashboard an **access token** signed with Keycloak's private key (RS256).
+3. The dashboard sends that token with every API call: `Authorization: Bearer <token>`.
+4. This service checks the token with Keycloak's **public** key (downloaded from its JWKS address),
+   reads the role, and allows or refuses the request with the role matrix (`app/rbac.py`).
 
-## Roles (from LLD 8.2)
+This service never sees a password and cannot make tokens.
 
-| Role value in token | Role |
+## What it does
+
+- `GET /api/v1/auth/me`: who am I (username, name, role).
+- `GET /api/v1/auth/permissions`: my role and my permission list, so the frontend can choose screens.
+- `GET /health`: for the Docker health check.
+- `require_permission(...)` (in `app/rbac.py`): other services' routes use it. Any one listed permission is enough.
+
+Answers:
+
+| Situation | Status |
 |---|---|
-| `operator` | Operator |
-| `engineer` | Maintenance/Quality Engineer |
-| `management` | Plant Management |
-| `admin` | Admin |
+| Valid token, role allowed | 200 |
+| No token, bad signature, edited, expired, wrong issuer, wrong audience, `alg=none`, ID or refresh token | 401 |
+| Valid token, role not allowed, or user has no Factory Eyes role | 403 |
+| Keycloak cannot be reached to download keys | 503 |
+
+## Keycloak setup (infra/keycloak/factory-eyes-realm.json)
+
+- Realm `factory-eyes` with realm roles `operator`, `engineer`, `management`, `admin`.
+- Client `factory-eyes-frontend`: public, authorization code flow with PKCE (S256), for the dashboard.
+- Client `factory-eyes-dev`: **development only**, allows getting a token with username and password for testing.
+- Both clients add `factory-eyes-api` to the token's audience.
+- Password policy: 12+ characters, upper, lower, digit, not the username. Brute-force lockout after 5 failures.
+- Access tokens live 5 minutes; the dashboard refreshes them silently. Session ends after 30 minutes idle.
+- Login and admin events are recorded (audit trail).
+- Demo users `operator1`, `engineer1`, `manager1`, `admin1`, password `FactoryEyes-Demo-1`. **Local development only.**
+
+To add a user or change a role: Keycloak admin console http://localhost:8081/admin, realm *factory-eyes*, Users.
 
 ## Configuration (environment variables)
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
-| `JWT_SECRET` | yes | none | Signing key, at least 32 characters. The service refuses to start without it. |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | no | 30 | Token lifetime |
-| `JWT_ISSUER` | no | factory-eyes-auth | `iss` claim |
-| `JWT_AUDIENCE` | no | factory-eyes-api | `aud` claim |
-| `AUTH_DEMO_PASSWORD` | no | none | Local only: creates operator1, engineer1, manager1, admin1 with this password |
-| `CORS_ORIGINS` | no | http://localhost:5173,http://localhost:3000 | Frontend origins allowed to call the service |
+| `OIDC_ISSUER` | yes | none | Keycloak realm address that tokens must come from, e.g. `http://localhost:8081/realms/factory-eyes` |
+| `OIDC_AUDIENCE` | no | `factory-eyes-api` | Tokens must be made for this audience |
+| `OIDC_JWKS_URL` | no | `<OIDC_ISSUER>/protocol/openid-connect/certs` | Where to download Keycloak's public keys (in Docker: `http://keycloak:8080/...`) |
+| `CORS_ORIGINS` | no | `http://localhost:5173,http://localhost:3000` | Frontend origins allowed to call the service |
 
-See the root `.env.example`. Never commit a real `.env`.
+No secret is needed by this service any more.
 
-## Run locally
+## Run locally (Windows PowerShell)
 
-```bash
+```powershell
+docker compose up -d keycloak                     # from the repo root; wait about 30 seconds
 cd services/auth
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+.venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest -v
-export JWT_SECRET=$(python -c "import secrets; print(secrets.token_urlsafe(48))")
-export AUTH_DEMO_PASSWORD='Demo-Pass-123'
+pytest -v                                         # works without Keycloak
+$env:KEYCLOAK_TEST_URL = "http://localhost:8081"
+pytest -v                                         # also runs the tests against the real Keycloak
+$env:OIDC_ISSUER = "http://localhost:8081/realms/factory-eyes"
 uvicorn app.main:app --reload --port 8000
 ```
 
-Docs UI: http://localhost:8000/docs
-
-## Inputs and outputs
-
-Request:
-```json
-POST /api/v1/auth/login
-{"username": "admin1", "password": "Demo-Pass-123"}
-```
-Response 200:
-```json
-{"access_token": "<JWT>", "token_type": "bearer", "expires_in": 1800,
- "user": {"username": "admin1", "name": "Admin One", "role": "admin"}}
-```
-Wrong username or password: 401 `{"detail": "Invalid username or password"}` (same message for both).
-Bad or expired token on a protected route: 401 with `WWW-Authenticate: Bearer`.
-
 ## Role matrix (who has which permission)
 
-LLD 8.2 plus the team decisions in OpenAPI v0.3.0. Each route's `x-permission` in the OpenAPI file says which permissions open it (any one is enough).
-
-| Permission | Operator | Engineer | Management | Admin |
-|---|---|---|---|---|
-| view_live_status | yes | | | yes |
-| view_defects | yes | yes | | yes |
-| view_alarms, acknowledge_alerts | yes | yes | | yes |
-| view_basic_oee | yes | | yes | yes |
-| view_sensors, view_rul, view_rca, view_maintenance_history | | yes | | yes |
-| add_maintenance_notes, close_maintenance_alerts | | yes | | yes |
-| run_simulations, view_simulation_results | | yes | yes | yes |
-| use_assistant | | yes | yes | yes |
-| view_kpis, view_energy, view_oee, view_reports | | | yes | yes |
-| view_audit_log, manage_users, manage_config | | | | yes |
-
-## Protecting a route
-
-```python
-from app.rbac import Permission, require_permission
-
-# copy the route's x-permission from the OpenAPI file; any one is enough
-@router.get("/kpis")
-def get_kpis(user: Annotated[CurrentUser, Depends(require_permission(Permission.VIEW_BASIC_OEE,
-                                                                     Permission.VIEW_OEE))]):
-    ...
-```
-
-## Known limits (to fix later)
-- Users live in memory until B2's `factory_data` library has a users table.
-- No rate limiting or account lockout yet (W11 hardening).
-- No refresh tokens or logout/revocation list yet.
+See `app/rbac.py` and the table in `docs/security-checklist.md`. Unchanged by the move to Keycloak:
+Keycloak only says *which role* the user has; this service decides *what that role may do*.

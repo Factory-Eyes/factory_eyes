@@ -1,72 +1,83 @@
-"""Password hashing (bcrypt) and JWT issue/validation."""
-import uuid
-from datetime import UTC, datetime, timedelta
+"""Checks access tokens made by Keycloak.
 
-import bcrypt
+Keycloak signs each token with its PRIVATE key (RS256). We download Keycloak's
+PUBLIC keys from its JWKS address and use them to check the signature.
+We can check tokens, but we can never make one, so a leak of this service gives
+an attacker nothing to sign with.
+"""
+from collections.abc import Callable
+
 import jwt
 
 from .config import Settings
 from .roles import Role
 
-BCRYPT_ROUNDS = 12
-BCRYPT_MAX_BYTES = 72  # bcrypt only looks at the first 72 bytes, so longer passwords are refused
+ALGORITHMS = ["RS256"]  # pinned: blocks alg=none and the HS256-with-public-key trick
+
+# If a user somehow has more than one Factory Eyes role, the strongest one wins.
+ROLE_PRIORITY = [Role.ADMIN, Role.MANAGEMENT, Role.ENGINEER, Role.OPERATOR]
 
 
 class InvalidTokenError(Exception):
-    """Raised for any token that is malformed, tampered, expired or otherwise not acceptable."""
+    """The token is missing, malformed, tampered, expired, or not meant for us. Answer 401."""
 
 
-def hash_password(password: str) -> str:
-    raw = password.encode("utf-8")
-    if len(raw) > BCRYPT_MAX_BYTES:
-        raise ValueError("password is longer than 72 bytes")
-    return bcrypt.hashpw(raw, bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode("ascii")
+class NoRoleError(Exception):
+    """The token is valid, but the user has no Factory Eyes role in Keycloak. Answer 403."""
 
 
-def verify_password(password: str, password_hash: str) -> bool:
-    raw = password.encode("utf-8")
-    if len(raw) > BCRYPT_MAX_BYTES:
-        return False
-    return bcrypt.checkpw(raw, password_hash.encode("ascii"))
+class KeyServerUnavailableError(Exception):
+    """Keycloak's public keys could not be downloaded. Answer 503."""
 
 
-def create_access_token(username: str, role: Role, settings: Settings,
-                        now: datetime | None = None, name: str | None = None) -> tuple[str, int]:
-    """Return (signed JWT, lifetime in seconds)."""
-    now = now or datetime.now(UTC)
-    lifetime = timedelta(minutes=settings.access_token_expire_minutes)
-    claims = {
-        "sub": username,
-        "name": name or username,  # display name for the top bar
-        "role": role.value,
-        "iss": settings.jwt_issuer,
-        "aud": settings.jwt_audience,
-        "iat": now,
-        "nbf": now,
-        "exp": now + lifetime,
-        "jti": uuid.uuid4().hex,
-    }
-    token = jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
-    return token, int(lifetime.total_seconds())
+KeyResolver = Callable[[str], object]  # token -> public key used to check it
 
 
-def decode_access_token(token: str, settings: Settings) -> dict:
-    """Validate signature, algorithm, expiry, issuer, audience and role. Raise InvalidTokenError otherwise."""
-    try:
-        claims = jwt.decode(
-            token,
-            settings.jwt_secret,
-            algorithms=[settings.jwt_algorithm],  # pinned: blocks alg=none and algorithm swaps
-            audience=settings.jwt_audience,
-            issuer=settings.jwt_issuer,
-            options={"require": ["exp", "iat", "sub", "role", "iss", "aud"]},
-        )
-    except jwt.ExpiredSignatureError as exc:
-        raise InvalidTokenError("token expired") from exc
-    except jwt.PyJWTError as exc:
-        raise InvalidTokenError("invalid token") from exc
-    try:
-        Role(claims["role"])
-    except ValueError as exc:
-        raise InvalidTokenError("unknown role") from exc
-    return claims
+def jwks_key_resolver(jwks_url: str) -> KeyResolver:
+    """Download Keycloak's public keys once and cache them for 5 minutes."""
+    client = jwt.PyJWKClient(jwks_url, cache_keys=True, lifespan=300, timeout=5)
+
+    def resolve(token: str) -> object:
+        try:
+            return client.get_signing_key_from_jwt(token).key
+        except jwt.PyJWKClientConnectionError as exc:
+            raise KeyServerUnavailableError(str(exc)) from exc
+        except jwt.PyJWTError as exc:  # unknown key id, bad header, ...
+            raise InvalidTokenError("unknown signing key") from exc
+
+    return resolve
+
+
+class TokenVerifier:
+    def __init__(self, settings: Settings, key_resolver: KeyResolver | None = None) -> None:
+        self.settings = settings
+        self._resolve_key = key_resolver or jwks_key_resolver(settings.jwks_url)
+
+    def verify(self, token: str) -> dict:
+        """Return the token's claims if it is valid, else raise one of the errors above."""
+        try:
+            key = self._resolve_key(token)
+            claims = jwt.decode(
+                token,
+                key,
+                algorithms=ALGORITHMS,
+                audience=self.settings.audience,
+                issuer=self.settings.issuer,
+                options={"require": ["exp", "iat", "iss", "aud", "sub"]},
+            )
+        except jwt.ExpiredSignatureError as exc:
+            raise InvalidTokenError("token expired") from exc
+        except jwt.PyJWTError as exc:
+            raise InvalidTokenError("invalid token") from exc
+        if claims.get("typ", "Bearer") != "Bearer":  # refuse ID tokens and refresh tokens
+            raise InvalidTokenError("not an access token")
+        return claims
+
+
+def role_from_claims(claims: dict) -> Role:
+    """Keycloak puts realm roles in realm_access.roles. Pick the Factory Eyes one."""
+    roles = set(claims.get("realm_access", {}).get("roles", []))
+    for role in ROLE_PRIORITY:
+        if role.value in roles:
+            return role
+    raise NoRoleError("user has no Factory Eyes role")

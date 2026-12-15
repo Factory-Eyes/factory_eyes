@@ -3,12 +3,17 @@ import logging
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from .config import Settings, get_settings
 from .roles import Role
-from .security import InvalidTokenError, decode_access_token
+from .security import (
+    InvalidTokenError,
+    KeyServerUnavailableError,
+    NoRoleError,
+    TokenVerifier,
+    role_from_claims,
+)
 
 logger = logging.getLogger("auth")
 _bearer = HTTPBearer(auto_error=False)
@@ -21,8 +26,8 @@ class CurrentUser:
     name: str
 
 
-def current_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-                 cfg: Annotated[Settings, Depends(get_settings)]) -> CurrentUser:
+def current_user(request: Request,
+                 credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]) -> CurrentUser:
     unauthorized = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid or expired token",
@@ -30,9 +35,19 @@ def current_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Dep
     )
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise unauthorized
+    verifier: TokenVerifier = request.app.state.verifier
     try:
-        claims = decode_access_token(credentials.credentials, cfg)
+        claims = verifier.verify(credentials.credentials)
+        role = role_from_claims(claims)
     except InvalidTokenError as exc:
         logger.info("token rejected: %s", exc)
-        raise unauthorized
-    return CurrentUser(username=claims["sub"], role=Role(claims["role"]), name=claims.get("name", claims["sub"]))
+        raise unauthorized from None
+    except NoRoleError:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Your account has no Factory Eyes role") from None
+    except KeyServerUnavailableError as exc:
+        logger.error("cannot reach Keycloak for public keys: %s", exc)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Login service unavailable, try again shortly") from None
+    username = claims.get("preferred_username") or claims["sub"]
+    return CurrentUser(username=username, role=role, name=claims.get("name") or username)
