@@ -1,0 +1,5 @@
+# Lint settings for the streaming service (CI runs `ruff check .` from the repo root).
+# "streaming" and "tests" are this service's own packages, so their imports are grouped
+# as first-party no matter which folder ruff is run from.
+[lint.isort]
+known-first-party = ["streaming", "tests"]
