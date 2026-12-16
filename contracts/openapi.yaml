@@ -1,16 +1,18 @@
 openapi: 3.1.0
 info:
   title: Factory Eyes API
-  version: 0.3.0
+  version: 0.4.0
   description: >
-    Version 0.3.0 (2026-12-14) matches the auth service built by B1 (Mariam Mohamed) and the access
-    table in LLD section 8.2. Version 0.2.0 matched Maryam's wireframes of 2026-12-13.
-    All routes, auth included, live under /api/v1 (the LLD's /api/auth/login becomes /api/v1/auth/login).
-    Access is checked by permission, not by role name. x-permission lists the permissions that open a
-    route (any one is enough); "authenticated" means any logged-in user. x-roles lists the roles that
-    hold one of them today, for reading only: the backend checks x-permission.
-    Errors: 401 {"detail":"Invalid or expired token"}, 403 {"detail":"Not allowed for role <role>"}.
-    Tokens are HS256 JWTs that last 30 minutes (expires_in 1800); there is no refresh token yet.
+    Version 0.4.0 (2026-12-16) follows the move to Keycloak single sign-on (ADR 0007, B1 Mariam Mohamed).
+    Users log in on Keycloak's page (http://localhost:8081, realm factory-eyes, client factory-eyes-frontend,
+    authorization code flow with PKCE S256). Keycloak issues RS256 access tokens that last 5 minutes; the
+    frontend library refreshes them in the background. Every call sends Authorization: Bearer <token>.
+    POST /auth/login and /auth/users were removed: Keycloak handles login, logout and user accounts.
+    All routes live under /api/v1. Access is checked by permission, not by role name. x-permission lists
+    the permissions that open a route (any one is enough); "authenticated" means any logged-in user.
+    x-roles lists the roles that hold one of them today, for reading only: the backend checks x-permission.
+    Errors: 401 {"detail":"Invalid or expired token"}, 403 {"detail":"Not allowed for role <role>"},
+    503 {"detail":"Login service unavailable, try again shortly"} when Keycloak is down.
     Each data route's summary names the wireframe element it fills. Field names copy the ElSewedy CSV
     columns (D3 to D8) wherever a column exists. x-guess true marks a path, parameter or field whose
     name is invented, because LLD section 11.2 is not in the project yet.
@@ -23,10 +25,10 @@ servers:
   - url: http://localhost:8000/api/v1
     description: Local FastAPI service (Week 3 onward)
 security:
-  - bearerAuth: []
+  - oidc: []
 tags:
   - name: auth
-    description: Login, current user, permissions and user accounts
+    description: Current user and permissions. Login, logout and user accounts are handled by Keycloak.
   - name: plant
     description: Machines, line layout and live machine status
   - name: kpis
@@ -43,33 +45,6 @@ tags:
     description: Audit log and evaluation results
  
 paths:
-  /auth/login:
-    post:
-      tags: [auth]
-      summary: Log in and get a token
-      operationId: login
-      security: []
-      x-roles: [public]
-      x-permission: public
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/LoginRequest' }
-            example: { username: operator1, password: pass123 }
-      responses:
-        '200':
-          description: Logged in
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/LoginResponse' }
-        '401':
-          description: Wrong username or wrong password (the same message for both, so nobody can test which usernames exist)
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-              example: { detail: Invalid username or password }
- 
   /auth/me:
     get:
       tags: [auth]
@@ -84,6 +59,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
  
   /auth/permissions:
     get:
@@ -105,54 +82,8 @@ paths:
                 role: operator
                 permissions: [view_live_status, view_defects, view_alarms, view_basic_oee, acknowledge_alerts]
         '401': { $ref: '#/components/responses/Unauthorized' }
- 
-  /auth/users:
-    get:
-      tags: [auth]
-      summary: List all user accounts (admin page)
-      operationId: listUsers
-      x-roles: [admin]
-      x-permission: [manage_users]
-      responses:
-        '200':
-          description: All users
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/UserAccount' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-    post:
-      tags: [auth]
-      summary: Create a user account (admin page)
-      operationId: createUser
-      x-roles: [admin]
-      x-permission: [manage_users]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/NewUser' }
-            example: { username: operator2, name: Operator Two, password: change-me-123, role: operator }
-      responses:
-        '201':
-          description: User created
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/UserAccount' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409':
-          description: The username is already taken
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '422':
-          description: Invalid body, for example a password shorter than 10 characters
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ValidationError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
  
   /machines:
     get:
@@ -173,6 +104,7 @@ paths:
                 - { machine_code: EXT_ELSW_01, name: Extruder line 1 }
                 - { machine_code: EXT_ELSW_02, name: Extruder line 2 }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
  
   /products:
     get:
@@ -195,6 +127,7 @@ paths:
                 - { product_code: PRD-A01 }
                 - { product_code: PRD-A09 }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
  
   /machines/{machine_code}/status:
     get:
@@ -215,6 +148,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MachineStatus' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
  
@@ -256,6 +190,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/TelemetryPoint' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /line-layout:
@@ -285,6 +220,7 @@ paths:
                 - { order: 5, station_id: spark, name: Spark tester }
                 - { order: 6, station_id: takeup, name: Take-up }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
  
   /kpis:
     get:
@@ -331,6 +267,7 @@ paths:
                   produced_m: 32014.3
                   good_m: 30486.8
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /downtime/summary:
@@ -367,6 +304,7 @@ paths:
                 - { stop_reason_code: SR-03, description: Product changeover / die change, loss_category: Setup, state: SETUP, duration_min: 8148, cost_egp: 6120000 }
                 - { stop_reason_code: SR-12, description: Extruder mechanical breakdown, loss_category: Machine, state: UNPLANNED_DOWN, duration_min: 1442, cost_egp: 1080000 }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /energy:
@@ -398,6 +336,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/EnergyRow' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /costs/summary:
@@ -423,6 +362,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CostSummary' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /defects:
@@ -458,6 +398,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Defect' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /defects/summary:
@@ -484,6 +425,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/DefectFamilyRow' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /defects/{incident_id}:
@@ -505,6 +447,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Defect' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
  
@@ -530,6 +473,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ImageLink' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
  
@@ -555,6 +499,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Alert' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /alerts/stream:
@@ -573,6 +518,7 @@ paths:
             text/event-stream:
               schema: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /recommendations:
@@ -600,6 +546,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Recommendation' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /recommendations/{recommendation_id}/acknowledge:
@@ -628,6 +575,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Recommendation' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
  
@@ -653,6 +601,7 @@ paths:
                 - { machine_code: EXT_ELSW_01, ts_utc: '2026-04-11T08:00:00Z', health_index: 0.0, degradation_phase: NORMAL, fault_type: null }
                 - { machine_code: EXT_ELSW_03, ts_utc: '2026-04-11T08:00:00Z', health_index: 0.62, degradation_phase: DEGRADED, fault_type: BEARING_WEAR }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /health/{machine_code}:
@@ -677,6 +626,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /root-causes:
@@ -709,6 +659,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RootCauseResult' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /work-orders:
@@ -735,6 +686,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/WorkOrder' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /events/{event_id}:
@@ -756,6 +708,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Event' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
  
@@ -780,6 +733,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Event' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
  
@@ -805,6 +759,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/WhatIfJob' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /whatif/{job_id}:
@@ -826,6 +781,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/WhatIfJob' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
  
@@ -854,6 +810,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AssistantAnswer' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /audit-log:
@@ -876,6 +833,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/AuditEntry' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
   /evaluation/results:
@@ -894,14 +852,17 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/EvaluationRow' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '403': { $ref: '#/components/responses/Forbidden' }
  
 components:
   securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
+    oidc:
+      type: openIdConnect
+      description: >
+        Keycloak single sign-on (realm factory-eyes, client factory-eyes-frontend, authorization code flow
+        with PKCE S256). Send the access token as Authorization: Bearer <token>.
+      openIdConnectUrl: http://localhost:8081/realms/factory-eyes/.well-known/openid-configuration
  
   parameters:
     MachineCodePath:
@@ -959,11 +920,19 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
           example: { detail: Invalid or expired token }
     Forbidden:
-      description: Valid token, but the user's role lacks the permission this route needs
+      description: >
+        Valid token, but the user's role lacks the permission this route needs
+        (or the Keycloak user has no Factory Eyes role: "Your account has no Factory Eyes role")
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
           example: { detail: Not allowed for role operator }
+    ServiceUnavailable:
+      description: Keycloak cannot be reached, so the token cannot be checked
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { detail: 'Login service unavailable, try again shortly' }
     NotFound:
       description: Not found
       content:
@@ -982,8 +951,9 @@ components:
     Permission:
       type: string
       description: >
-        Permission names from LLD section 8.2, plus three added in 0.3.0 (use_assistant, view_audit_log,
+        Permission names from LLD section 8.2, plus the 0.3.0 additions (use_assistant, view_audit_log,
         and run_simulations / view_simulation_results given to engineer). See x-permission on each route.
+        manage_users and manage_config have no route here: users are managed in the Keycloak admin console.
       enum:
         - view_live_status
         - view_sensors
@@ -1034,34 +1004,12 @@ components:
       type: string
       enum: [BEARING_WEAR, COOLING_FAULT, DIE_WEAR, DRIVE_FAULT, HEATER_FAILURE, MATERIAL_CONTAMINATION, SCREW_BARREL_WEAR]
  
-    LoginRequest:
-      type: object
-      required: [username, password]
-      properties:
-        username: { type: string }
-        password: { type: string, format: password }
     User:
       type: object
       required: [username, name, role]
       properties:
         username: { type: string, example: operator1 }
         name: { type: string, example: Operator One }
-        role: { $ref: '#/components/schemas/Role' }
-    UserAccount:
-      type: object
-      required: [username, name, role, active]
-      properties:
-        username: { type: string, example: operator1 }
-        name: { type: string, example: Operator One }
-        role: { $ref: '#/components/schemas/Role' }
-        active: { type: boolean, example: true }
-    NewUser:
-      type: object
-      required: [username, password, role]
-      properties:
-        username: { type: string, example: operator2 }
-        name: { type: string, description: Optional display name, example: Operator Two }
-        password: { type: string, format: password, minLength: 10 }
         role: { $ref: '#/components/schemas/Role' }
     PermissionsResponse:
       type: object
@@ -1072,28 +1020,6 @@ components:
         permissions:
           type: array
           items: { $ref: '#/components/schemas/Permission' }
-    ValidationError:
-      type: object
-      description: FastAPI's standard 422 body
-      required: [detail]
-      properties:
-        detail:
-          type: array
-          items:
-            type: object
-            properties:
-              loc: { type: array, items: { type: [string, integer] } }
-              msg: { type: string }
-              type: { type: string }
-    LoginResponse:
-      type: object
-      required: [access_token, token_type, expires_in, user]
-      properties:
-        access_token: { type: string }
-        token_type: { type: string, example: bearer }
-        expires_in: { type: integer, description: Seconds until the token expires (30 minutes; no refresh token yet), example: 1800 }
-        user: { $ref: '#/components/schemas/User' }
- 
     Machine:
       type: object
       required: [machine_code, name]
