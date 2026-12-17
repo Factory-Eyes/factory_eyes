@@ -398,23 +398,3 @@ class Defect(Base):
     machine: Mapped['Machine'] = relationship('Machine', back_populates='defect')
     order: Mapped['ProductionOrder'] = relationship('ProductionOrder', back_populates='defect')
     shift: Mapped['Shift'] = relationship('Shift', back_populates='defect')
-
-
-class AppUser(Base):
-    """A login account. Hashing, roles and permissions live in the auth service (B1)."""
-
-    __tablename__ = 'users'
-    __table_args__ = (
-        CheckConstraint("role = ANY (ARRAY['operator'::text, 'engineer'::text, 'management'::text, "
-                        "'admin'::text])", name='users_role_check'),
-        CheckConstraint('username = lower(username) AND length(username) > 0', name='users_username_check'),
-        PrimaryKeyConstraint('username', name='users_pkey'),
-    )
-
-    username: Mapped[str] = mapped_column(Text, primary_key=True)
-    name: Mapped[str] = mapped_column(Text, nullable=False)
-    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    role: Mapped[str] = mapped_column(Text, nullable=False)
-    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('true'))
-    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False,
-                                                          server_default=text('now()'))
