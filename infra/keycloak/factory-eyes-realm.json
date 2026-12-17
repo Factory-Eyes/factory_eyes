@@ -1,0 +1,86 @@
+{
+  "realm": "factory-eyes",
+  "displayName": "Factory Eyes",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 5,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "maxDeltaTimeSeconds": 43200,
+  "passwordPolicy": "length(12) and upperCase(1) and lowerCase(1) and digits(1) and notUsername",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "eventsEnabled": true,
+  "eventsExpiration": 2592000,
+  "enabledEventTypes": ["LOGIN", "LOGIN_ERROR", "LOGOUT", "CODE_TO_TOKEN", "CODE_TO_TOKEN_ERROR"],
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": false,
+  "roles": {
+    "realm": [
+      {"name": "operator", "description": "Live status, defects, alarms, basic OEE; acknowledge alerts"},
+      {"name": "engineer", "description": "Maintenance/Quality Engineer: sensors, defects, RUL, RCA, maintenance"},
+      {"name": "management", "description": "Plant Management: KPIs, energy, OEE, reports, simulations"},
+      {"name": "admin", "description": "All functions, user and settings management"}
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "factory-eyes-frontend",
+      "name": "Factory Eyes dashboard",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["http://localhost:5173/*", "http://localhost:3000/*"],
+      "webOrigins": ["http://localhost:5173", "http://localhost:3000"],
+      "attributes": {"pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "http://localhost:5173/*##http://localhost:3000/*"},
+      "protocolMappers": [
+        {
+          "name": "audience factory-eyes-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {"included.custom.audience": "factory-eyes-api", "access.token.claim": "true", "id.token.claim": "false"}
+        }
+      ]
+    },
+    {
+      "clientId": "factory-eyes-dev",
+      "name": "DEV ONLY: get a token from the command line for testing. Remove before any real deployment.",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "audience factory-eyes-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {"included.custom.audience": "factory-eyes-api", "access.token.claim": "true", "id.token.claim": "false"}
+        }
+      ]
+    }
+  ],
+  "users": [
+    {"username": "operator1", "firstName": "Operator", "lastName": "One", "email": "operator1@factory-eyes.local", "emailVerified": true, "enabled": true,
+     "credentials": [{"type": "password", "value": "FactoryEyes-Demo-1", "temporary": false}], "realmRoles": ["operator"]},
+    {"username": "engineer1", "firstName": "Engineer", "lastName": "One", "email": "engineer1@factory-eyes.local", "emailVerified": true, "enabled": true,
+     "credentials": [{"type": "password", "value": "FactoryEyes-Demo-1", "temporary": false}], "realmRoles": ["engineer"]},
+    {"username": "manager1", "firstName": "Manager", "lastName": "One", "email": "manager1@factory-eyes.local", "emailVerified": true, "enabled": true,
+     "credentials": [{"type": "password", "value": "FactoryEyes-Demo-1", "temporary": false}], "realmRoles": ["management"]},
+    {"username": "admin1", "firstName": "Admin", "lastName": "One", "email": "admin1@factory-eyes.local", "emailVerified": true, "enabled": true,
+     "credentials": [{"type": "password", "value": "FactoryEyes-Demo-1", "temporary": false}], "realmRoles": ["admin"]}
+  ]
+}

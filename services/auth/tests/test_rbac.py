@@ -4,11 +4,11 @@ import pytest
 from app.rbac import ROLE_PERMISSIONS, Permission, has_permission
 from app.roles import Role
 
-from .conftest import bearer, login
+from .conftest import bearer, make_token
 
 
-def token_for(client, username):
-    return login(client, username).json()["access_token"]
+def token_for(username):
+    return make_token(username)
 
 
 # ---------- the role matrix itself (LLD 8.2) ----------
@@ -56,7 +56,7 @@ def test_role_matrix(role, allowed, denied):
     ("manager1", Role.MANAGEMENT), ("admin1", Role.ADMIN),
 ])
 def test_permissions_endpoint_matches_matrix(client, username, role):
-    r = client.get("/api/v1/auth/permissions", headers=bearer(token_for(client, username)))
+    r = client.get("/api/v1/auth/permissions", headers=bearer(token_for(username)))
     assert r.status_code == 200
     body = r.json()
     assert body["role"] == role.value
@@ -67,103 +67,60 @@ def test_permissions_endpoint_needs_token(client):
     assert client.get("/api/v1/auth/permissions").status_code == 401
 
 
-# ---------- 401 vs 403 on an admin-only route ----------
+# ---------- 401 vs 403 on a protected route ----------
 
-def test_admin_can_list_users(client):
-    r = client.get("/api/v1/auth/users", headers=bearer(token_for(client, "admin1")))
-    assert r.status_code == 200
-    names = [u["username"] for u in r.json()]
-    assert "operator1" in names
-    assert all("password" not in u and "password_hash" not in u for u in r.json())
+@pytest.fixture
+def admin_client(verifier):
+    """The app plus one test route that only admins may use (manage_users)."""
+    from typing import Annotated
+
+    from fastapi import Depends
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from app.rbac import require_permission
+
+    app = create_app(verifier)
+
+    @app.get("/test/admin-only")
+    def admin_only(user: Annotated[object, Depends(require_permission(Permission.MANAGE_USERS))]):
+        return {"ok": True}
+
+    return TestClient(app)
+
+
+def test_admin_allowed(admin_client):
+    assert admin_client.get("/test/admin-only", headers=bearer(token_for("admin1"))).status_code == 200
 
 
 @pytest.mark.parametrize("username", ["operator1", "engineer1", "manager1"])
-def test_non_admin_gets_403(client, username):
-    r = client.get("/api/v1/auth/users", headers=bearer(token_for(client, username)))
+def test_non_admin_gets_403(admin_client, username):
+    r = admin_client.get("/test/admin-only", headers=bearer(token_for(username)))
     assert r.status_code == 403
 
 
-def test_no_token_gets_401_not_403(client):
-    assert client.get("/api/v1/auth/users").status_code == 401
+def test_no_token_gets_401_not_403(admin_client):
+    assert admin_client.get("/test/admin-only").status_code == 401
 
 
-def test_forged_admin_role_still_rejected(client):
-    """An operator who edits their token to say admin gets 401 (bad signature), never admin rights."""
-    import base64
-    import json
-    token = token_for(client, "operator1")
-    h, p, s = token.split(".")
-    claims = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
-    claims["role"] = "admin"
-    p2 = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
-    assert client.get("/api/v1/auth/users", headers=bearer(f"{h}.{p2}.{s}")).status_code == 401
-
-
-# ---------- admin user management ----------
-
-def test_admin_creates_user_who_can_then_log_in(client):
-    admin = bearer(token_for(client, "admin1"))
-    r = client.post("/api/v1/auth/users", headers=admin,
-                    json={"username": "new.engineer", "name": "New Engineer",
-                          "password": "Long-Enough-Pass-1", "role": "engineer"})
-    assert r.status_code == 201
-    assert r.json() == {"username": "new.engineer", "name": "New Engineer", "role": "engineer", "active": True}
-    r = login(client, "new.engineer", "Long-Enough-Pass-1")
-    assert r.status_code == 200 and r.json()["user"]["role"] == "engineer"
-
-
-def test_403_message_names_the_role(client):
-    r = client.get("/api/v1/auth/users", headers=bearer(token_for(client, "operator1")))
+def test_403_message_names_the_role(admin_client):
+    r = admin_client.get("/test/admin-only", headers=bearer(token_for("operator1")))
     assert r.json() == {"detail": "Not allowed for role operator"}
-
-
-def test_login_response_matches_openapi(client):
-    body = login(client, "admin1").json()
-    assert set(body) == {"access_token", "token_type", "expires_in", "user"}
-    assert set(body["user"]) == {"username", "name", "role"}
-
-
-def test_old_paths_are_gone(client):
-    assert client.post("/api/auth/login", json={"username": "admin1", "password": "x"}).status_code == 404
-
-
-def test_operator_cannot_create_users(client):
-    r = client.post("/api/v1/auth/users", headers=bearer(token_for(client, "operator1")),
-                    json={"username": "sneaky", "password": "Long-Enough-Pass-1", "role": "admin"})
-    assert r.status_code == 403
-    assert login(client, "sneaky", "Long-Enough-Pass-1").status_code == 401
-
-
-def test_duplicate_username_rejected(client):
-    r = client.post("/api/v1/auth/users", headers=bearer(token_for(client, "admin1")),
-                    json={"username": "operator1", "password": "Long-Enough-Pass-1", "role": "operator"})
-    assert r.status_code == 409
-
-
-@pytest.mark.parametrize("body", [
-    {"username": "ab", "password": "Long-Enough-Pass-1", "role": "operator"},        # name too short
-    {"username": "valid_name", "password": "short", "role": "operator"},             # password too short
-    {"username": "valid_name", "password": "Long-Enough-Pass-1", "role": "superuser"},  # unknown role
-    {"username": "bad name!", "password": "Long-Enough-Pass-1", "role": "operator"},  # bad characters
-])
-def test_invalid_new_user_rejected(client, body):
-    r = client.post("/api/v1/auth/users", headers=bearer(token_for(client, "admin1")), json=body)
-    assert r.status_code == 422
 
 
 # ---------- frontend can call it (CORS) ----------
 
 def test_cors_allows_frontend_origin(client):
-    r = client.options("/api/v1/auth/login", headers={
-        "Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST",
-        "Access-Control-Request-Headers": "content-type"})
+    r = client.options("/api/v1/auth/me", headers={
+        "Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization"})
     assert r.status_code == 200
     assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
 
 
 def test_cors_blocks_unknown_origin(client):
-    r = client.options("/api/v1/auth/login", headers={
-        "Origin": "http://evil.example", "Access-Control-Request-Method": "POST"})
+    r = client.options("/api/v1/auth/me", headers={
+        "Origin": "http://evil.example", "Access-Control-Request-Method": "GET"})
     assert "access-control-allow-origin" not in r.headers
 
 
@@ -203,7 +160,6 @@ OPENAPI_ROUTES = {
     "/assistant/ask": (["use_assistant"], {"engineer", "management", "admin"}),
     "/audit-log": (["view_audit_log"], {"admin"}),
     "/evaluation/results": (["view_reports"], {"management", "admin"}),
-    "/auth/users": (["manage_users"], {"admin"}),
 }
 
 
@@ -215,7 +171,7 @@ def test_matrix_gives_exactly_the_openapi_roles(route):
     assert allowed == roles
 
 
-def test_require_permission_any_one_is_enough():
+def test_require_permission_any_one_is_enough(verifier):
     from typing import Annotated
 
     from fastapi import Depends
@@ -223,15 +179,8 @@ def test_require_permission_any_one_is_enough():
 
     from app.main import create_app
     from app.rbac import require_permission
-    from app.users import UserStore
 
-    from .conftest import PASSWORD
-
-    store = UserStore()
-    store.add("operator1", PASSWORD, Role.OPERATOR)
-    store.add("manager1", PASSWORD, Role.MANAGEMENT)
-    store.add("engineer1", PASSWORD, Role.ENGINEER)
-    app = create_app(store)
+    app = create_app(verifier)
 
     @app.get("/test/kpis")
     def kpis(user: Annotated[object, Depends(require_permission(Permission.VIEW_BASIC_OEE,
@@ -239,6 +188,6 @@ def test_require_permission_any_one_is_enough():
         return {"ok": True}
 
     c = TestClient(app)
-    assert c.get("/test/kpis", headers=bearer(token_for(c, "operator1"))).status_code == 200   # has basic
-    assert c.get("/test/kpis", headers=bearer(token_for(c, "manager1"))).status_code == 200    # has oee
-    assert c.get("/test/kpis", headers=bearer(token_for(c, "engineer1"))).status_code == 403   # has neither
+    assert c.get("/test/kpis", headers=bearer(token_for("operator1"))).status_code == 200   # has basic
+    assert c.get("/test/kpis", headers=bearer(token_for("manager1"))).status_code == 200    # has oee
+    assert c.get("/test/kpis", headers=bearer(token_for("engineer1"))).status_code == 403   # has neither
